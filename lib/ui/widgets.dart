@@ -27,6 +27,9 @@ class Page extends StatelessWidget {
   final VoidCallback? onHome;
   final VoidCallback? onClose;
   final VoidCallback? onSettings;
+
+  /// Steht oben links, wenn dort kein Schließen gebraucht wird.
+  final Widget? left;
   final Widget child;
   final Widget? bottom;
   const Page({
@@ -34,6 +37,7 @@ class Page extends StatelessWidget {
     this.onHome,
     this.onClose,
     this.onSettings,
+    this.left,
     required this.child,
     this.bottom,
   });
@@ -61,7 +65,9 @@ class Page extends StatelessWidget {
                 _home(context),
                 Positioned(
                   left: 6,
-                  child: _button(Icons.close_rounded, 'Schließen', onClose),
+                  child:
+                      left ??
+                      _button(Icons.close_rounded, 'Schließen', onClose),
                 ),
                 Positioned(
                   right: 6,
@@ -102,10 +108,11 @@ class Page extends StatelessWidget {
           children: [
             Text('Vibess', style: style),
             // Ragt rechts heraus, damit Logo und Name mittig bleiben. Der
-            // unsichtbare Name davor sorgt für dieselbe Grundlinie.
+            // unsichtbare Name davor sorgt für dieselbe Grundlinie. Einen Punkt
+            // tiefer, denn die fetten Rundungen des Namens ragen darunter.
             Positioned(
               left: 0,
-              top: 0,
+              top: 1,
               child: Text.rich(
                 TextSpan(
                   text: 'Vibess',
@@ -150,7 +157,7 @@ Future<int?> ask(
   required List<String> options,
 }) => showDialog<int>(
   context: context,
-  barrierColor: _barrier,
+  barrierColor: barrier,
   builder: (context) => Panel(
     title: title,
     child: Column(
@@ -172,12 +179,16 @@ Future<int?> ask(
   ),
 );
 
+/// Fenster mit einer Nachricht.
+Future<void> tell(BuildContext context, String title, String text) =>
+    ask(context, title: title, text: text, options: const ['OK']);
+
 /// Dunkelt den Bildschirm hinter Fenstern deutlich ab.
-const _barrier = Color(0xD0000000);
+const barrier = Color(0xD0000000);
 
 Future<void> openSettings(BuildContext context, Profile profile) => showDialog(
   context: context,
-  barrierColor: _barrier,
+  barrierColor: barrier,
   builder: (_) => SettingsDialog(profile: profile),
 );
 
@@ -250,6 +261,9 @@ class Panel extends StatelessWidget {
 class VibiSays extends StatefulWidget {
   final String text;
 
+  /// Vibis Spielstärke, steht neben dem Namen.
+  final int elo;
+
   /// Anmerkung in der Zeile darunter.
   final String? note;
   final VibiMood mood;
@@ -263,6 +277,7 @@ class VibiSays extends StatefulWidget {
   const VibiSays(
     this.text, {
     super.key,
+    required this.elo,
     this.mood = VibiMood.idle,
     this.size = 108,
     this.muted = false,
@@ -372,7 +387,7 @@ class _VibiSaysState extends State<VibiSays> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Vibi:',
+                          'Vibi (${widget.elo}):',
                           style: textStyle(11, color: Palette.muted),
                         ),
                         Flexible(
@@ -437,6 +452,40 @@ class _BubblePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_BubblePainter old) => false;
+}
+
+/// Schalter in den Farben der App.
+class AppSwitch extends StatelessWidget {
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  /// Farbe, wenn er eingeschaltet ist.
+  final Color color;
+  const AppSwitch({
+    super.key,
+    required this.value,
+    required this.onChanged,
+    this.color = Palette.green,
+  });
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: 32,
+    child: FittedBox(
+      child: Switch(
+        value: value,
+        onChanged: onChanged,
+        padding: EdgeInsets.zero,
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        thumbColor: const WidgetStatePropertyAll(Colors.white),
+        // Ein Icon hält den Punkt auch ausgeschaltet groß.
+        thumbIcon: const WidgetStatePropertyAll(Icon(null)),
+        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+        activeTrackColor: color,
+        inactiveTrackColor: const Color(0xFF4B535D),
+      ),
+    ),
+  );
 }
 
 /// Knopf mit dicker Unterkante, der beim Drücken einsinkt.
@@ -564,6 +613,7 @@ class BoardArea extends StatelessWidget {
   /// Was Vibi sagt; null, wenn es stumm und damit nicht zu sehen ist.
   final String? text;
   final VibiMood mood;
+  final int vibiElo;
   final Widget board;
 
   /// Liegt über dem Brett.
@@ -574,6 +624,7 @@ class BoardArea extends StatelessWidget {
     super.key,
     required this.text,
     required this.mood,
+    required this.vibiElo,
     required this.board,
     this.overlay,
     this.below,
@@ -600,7 +651,7 @@ class BoardArea extends StatelessWidget {
           if (text case final text?)
             Padding(
               padding: EdgeInsets.only(left: (box.maxWidth - width) / 2 - 8),
-              child: VibiSays(text, mood: mood, size: vibi),
+              child: VibiSays(text, elo: vibiElo, mood: mood, size: vibi),
             ),
           SizedBox(
             width: width,

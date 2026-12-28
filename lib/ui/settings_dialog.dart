@@ -88,23 +88,8 @@ class SettingsDialog extends StatelessWidget {
     ),
   );
 
-  Widget _switch(bool value, ValueChanged<bool> onChanged) => SizedBox(
-    height: 32,
-    child: FittedBox(
-      child: Switch(
-        value: value,
-        onChanged: onChanged,
-        padding: EdgeInsets.zero,
-        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        thumbColor: const WidgetStatePropertyAll(Colors.white),
-        // Ein Icon hält den Punkt auch ausgeschaltet groß.
-        thumbIcon: const WidgetStatePropertyAll(Icon(null)),
-        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
-        activeTrackColor: Palette.green,
-        inactiveTrackColor: const Color(0xFF4B535D),
-      ),
-    ),
-  );
+  Widget _switch(bool value, ValueChanged<bool> onChanged) =>
+      AppSwitch(value: value, onChanged: onChanged);
 
   Widget _time(int color) {
     final current = profile.minutes[color];

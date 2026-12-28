@@ -37,6 +37,7 @@ class AnalysisScreen extends StatefulWidget {
   final Brain brain;
   final Sounds sounds;
   final bool vibiMuted;
+  final int vibiElo;
 
   /// Ausgang der Partie für den Spieler.
   final double playerScore;
@@ -49,6 +50,7 @@ class AnalysisScreen extends StatefulWidget {
     required this.brain,
     required this.sounds,
     this.vibiMuted = false,
+    required this.vibiElo,
     required this.playerScore,
     required this.ending,
   });
@@ -393,6 +395,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
               child: BoardArea(
                 text: widget.vibiMuted ? null : _text,
                 mood: _mood,
+                vibiElo: widget.vibiElo,
                 board: BoardView(
                   board: moment.board,
                   flipped: widget.playerColor == black,

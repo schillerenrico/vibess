@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:clock/clock.dart';
 import 'package:material_ui/material_ui.dart' hide Page;
@@ -8,20 +7,23 @@ import 'package:flutter/services.dart';
 import '../chess/game.dart';
 import '../chess/position.dart';
 import '../services/brain.dart';
+import '../services/live/live.dart';
+import '../services/live/network.dart';
 import '../services/profile.dart';
 import '../services/sounds.dart';
 import 'analysis_screen.dart';
 import 'board_view.dart';
+import 'game_parts.dart';
+import 'live_dialogs.dart';
 import 'pieces.dart';
 import 'result_banner.dart';
-import 'theme.dart';
-import 'vibi.dart';
 import 'widgets.dart';
 
 class GameScreen extends StatefulWidget {
   final Profile profile;
   final Brain brain;
   final Sounds sounds;
+  final LiveNetwork network;
   final int playerColor;
 
   const GameScreen({
@@ -29,6 +31,7 @@ class GameScreen extends StatefulWidget {
     required this.profile,
     required this.brain,
     required this.sounds,
+    required this.network,
     required this.playerColor,
   });
 
@@ -54,7 +57,10 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   Set<int> _allowed = const {}, _forbidden = const {};
   String _message = 'Viel Erfolg! Du bist am Zug.';
   int _eloChange = 0;
-  bool _inSettings = false;
+  bool _paused = false;
+
+  /// Überträgt die Partie an Zuschauer.
+  late final _live = LiveHost(widget.network);
 
   /// Ohne Wertung verlassen; Vibis letzte Antwort zählt nicht mehr.
   bool _discarded = false;
@@ -84,10 +90,33 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
       );
     }
     _nextTurn();
+    _share();
   }
 
   @override
+  void setState(VoidCallback change) {
+    super.setState(change);
+    _share();
+  }
+
+  /// Gibt Zuschauern den neuesten Stand.
+  void _share() => _live.update(
+    LiveState(
+      moves: _game.moves,
+      playerColor: _color,
+      elo: widget.profile.elo,
+      eloChange: _eloChange,
+      vibiElo: _opponentElo,
+      message: _message,
+      left: _limit == null ? null : _limit - _thinkingTime.elapsed,
+      ticking: _thinkingTime.isRunning,
+      ending: _game.ending,
+    ),
+  );
+
+  @override
   void dispose() {
+    _live.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _ticker?.cancel();
     _surprise?.cancel();
@@ -100,11 +129,12 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      // In den offenen Einstellungen steht die Uhr ebenfalls.
-      if (_game.playersTurn && !_inSettings) _thinkingTime.start();
+      // In offenen Einstellungen steht die Uhr ebenfalls.
+      if (_game.playersTurn && !_paused) _thinkingTime.start();
     } else if (state != AppLifecycleState.inactive) {
       _thinkingTime.stop();
     }
+    _share();
   }
 
   void _checkTime() {
@@ -193,13 +223,6 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
       );
     });
   }
-
-  (String, Color) get _result => switch ((_game.playerScore, _game.ending)) {
-    (1, _) => ('SIEG!', Palette.green),
-    (0, Ending.timeout) => ('ZEIT UM!', Palette.red),
-    (0, _) => ('MATT!', Palette.red),
-    _ => ('REMIS!', Palette.yellow),
-  };
 
   void _clearSelection() {
     _selected = null;
@@ -335,16 +358,23 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     if (mounted && !_discarded) Navigator.of(context).pop();
   }
 
-  Future<void> _settings() async {
+  /// Hält die Uhr an, solange ein Fenster offen ist.
+  Future<void> _pauseFor(Future<void> Function() window) async {
     _thinkingTime.stop();
-    _inSettings = true;
-    await openSettings(context, widget.profile);
-    _inSettings = false;
+    _paused = true;
+    _share();
+    await window();
+    _paused = false;
     if (!mounted) return;
+    if (_game.playersTurn) _thinkingTime.start();
     // Vibi kann jetzt stumm sein.
     setState(() {});
-    if (_game.playersTurn) _thinkingTime.start();
   }
+
+  Future<void> _settings() =>
+      _pauseFor(() => openSettings(context, widget.profile));
+
+  Future<void> _audience() => _pauseFor(() => openAudience(context, _live));
 
   void _analyse() => Navigator.of(context).push(
     MaterialPageRoute(
@@ -354,6 +384,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
         brain: widget.brain,
         sounds: widget.sounds,
         vibiMuted: widget.profile.vibiMuted,
+        vibiElo: _opponentElo,
         playerScore: _game.playerScore!,
         ending: _game.ending!,
       ),
@@ -362,15 +393,14 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final mood = _surprise != null
-        ? VibiMood.surprised
-        : _game.isOver
-        ? switch (_game.playerScore) {
-            1 => VibiMood.happy,
-            0 => VibiMood.sad,
-            _ => VibiMood.idle,
-          }
-        : (_game.playersTurn ? VibiMood.idle : VibiMood.thinking);
+    final mood = gameMood(
+      surprised: _surprise != null,
+      score: _game.playerScore,
+      playersTurn: _game.playersTurn,
+    );
+    final result = _showResult
+        ? resultOf(_game.playerScore!, _game.ending!)
+        : null;
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -378,6 +408,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
       },
       child: Page(
         onHome: _leave,
+        left: LiveButton(host: _live, onPressed: _audience),
         bottom: Padding(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
           child: _game.isOver ? _afterGame() : _duringGame(),
@@ -386,12 +417,19 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
         child: BoardArea(
           text: widget.profile.vibiMuted ? null : _message,
           mood: mood,
-          below: _statusBar(),
-          overlay: !_showResult
+          vibiElo: _opponentElo,
+          below: StatusBar(
+            elo: widget.profile.elo,
+            eloChange: _game.isOver ? _eloChange : null,
+            lead: materialLead(_position, _color),
+            limited: _limit != null,
+            timeLeft: _timeLeft,
+          ),
+          overlay: result == null
               ? null
               : ResultBanner(
-                  text: _result.$1,
-                  color: _result.$2,
+                  text: result.$1,
+                  color: result.$2,
                   onClose: () => setState(() => _showResult = false),
                 ),
           board: BoardView(
@@ -414,97 +452,6 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
       ),
     );
   }
-
-  /// Elo, Punkte und Zeit in einem Block.
-  Widget _statusBar() {
-    final lead = materialLead(_position, _color);
-    final leadColor = lead < 0 ? Palette.red : Palette.green;
-    const cool = Color(0xFFA3AEBB);
-    return Container(
-      decoration: BoxDecoration(
-        border: Border.all(color: Palette.line, width: 2),
-        borderRadius: BorderRadius.circular(21),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: _status(
-              null,
-              'ELO ${widget.profile.elo}',
-              cool,
-              extra: !_game.isOver
-                  ? null
-                  : switch (_eloChange) {
-                      0 => ('±0', Palette.muted),
-                      < 0 => ('−${-_eloChange}', Palette.red),
-                      _ => ('+$_eloChange', Palette.green),
-                    },
-            ),
-          ),
-          const VerticalDivider(width: 2, thickness: 2, color: Palette.line),
-          Expanded(
-            child: _status(
-              Icon(
-                lead < 0
-                    ? Icons.arrow_downward_rounded
-                    : Icons.arrow_upward_rounded,
-                size: 19,
-                color: leadColor,
-              ),
-              lead.abs() == 1 ? '1 PUNKT' : '${lead.abs()} PUNKTE',
-              leadColor,
-            ),
-          ),
-          const VerticalDivider(width: 2, thickness: 2, color: Palette.line),
-          Expanded(
-            child: ValueListenableBuilder(
-              valueListenable: _timeLeft,
-              builder: (context, left, _) {
-                // Aufrunden, damit 0:00 erst bei abgelaufener Zeit erscheint.
-                final seconds = (left.inMilliseconds / 1000).ceil();
-                final color = _limit != null && seconds <= 20
-                    ? Palette.red
-                    : cool;
-                return _status(
-                  CustomPaint(
-                    size: const Size.square(17),
-                    painter: _DialPainter(seconds, color),
-                  ),
-                  _limit == null
-                      ? '∞'
-                      : '${seconds ~/ 60}:'
-                            '${'${seconds % 60}'.padLeft(2, '0')}',
-                  color,
-                );
-              },
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _status(
-    Widget? icon,
-    String text,
-    Color color, {
-    (String, Color)? extra,
-  }) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 6),
-    child: FittedBox(
-      fit: BoxFit.scaleDown,
-      child: Row(
-        children: [
-          if (icon != null) ...[icon, const SizedBox(width: 6)],
-          Text(text, style: textStyle(14, weight: 800, color: color)),
-          if (extra != null) ...[
-            const SizedBox(width: 6),
-            Text(extra.$1, style: textStyle(14, weight: 800, color: extra.$2)),
-          ],
-        ],
-      ),
-    ),
-  );
 
   Widget _duringGame() => Row(
     children: [
@@ -530,33 +477,4 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
       ),
     ],
   );
-}
-
-/// Kleine Uhr mit Sekundenzeiger.
-class _DialPainter extends CustomPainter {
-  final int seconds;
-  final Color color;
-  const _DialPainter(this.seconds, this.color);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = size.center(Offset.zero), radius = size.width / 2;
-    canvas.drawCircle(center, radius, Paint()..color = color);
-    final hand = Offset.fromDirection(
-      -math.pi / 2 - seconds % 60 / 60 * 2 * math.pi,
-      radius * 0.62,
-    );
-    canvas.drawLine(
-      center,
-      center + hand,
-      Paint()
-        ..color = Palette.background
-        ..strokeWidth = 2.2
-        ..strokeCap = StrokeCap.round,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_DialPainter old) =>
-      old.seconds != seconds || old.color != color;
 }

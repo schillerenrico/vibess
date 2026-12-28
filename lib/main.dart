@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import 'services/brain.dart';
+import 'services/live/network.dart';
+import 'services/live/peer_network.dart';
 import 'services/profile.dart';
 import 'services/sounds.dart';
 import 'ui/start_screen.dart';
@@ -28,6 +30,7 @@ Future<void> main() async {
     VibessApp(
       profile: profile,
       sounds: sounds,
+      network: PeerNetwork(),
       version: await loadAppVersion(),
     ),
   );
@@ -47,12 +50,14 @@ class VibessApp extends StatelessWidget {
   final Profile profile;
   final Brain brain;
   final Sounds sounds;
+  final LiveNetwork network;
   final String version;
   VibessApp({
     super.key,
     required this.profile,
     this.brain = const Brain(),
     Sounds? sounds,
+    required this.network,
     this.version = '',
   }) : sounds = sounds ?? Sounds(isOn: () => profile.soundOn);
 
@@ -62,6 +67,11 @@ class VibessApp extends StatelessWidget {
     debugShowCheckedModeBanner: false,
     theme: buildTheme(),
     builder: (context, child) => AppVersion(version: version, child: child!),
-    home: StartScreen(profile: profile, brain: brain, sounds: sounds),
+    home: StartScreen(
+      profile: profile,
+      brain: brain,
+      sounds: sounds,
+      network: network,
+    ),
   );
 }

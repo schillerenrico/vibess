@@ -14,6 +14,7 @@ import 'package:vibess/chess/game.dart';
 import 'package:vibess/chess/position.dart';
 import 'package:vibess/chess/review.dart';
 import 'package:vibess/main.dart';
+import 'package:vibess/services/live/live.dart';
 import 'package:vibess/services/profile.dart';
 import 'package:vibess/services/sounds.dart';
 import 'package:vibess/ui/analysis_screen.dart';
@@ -23,6 +24,8 @@ import 'package:vibess/ui/vibi.dart';
 import 'package:vibess/ui/widgets.dart' show AppVersion;
 
 import '../test/app_test.dart' show FakeBrain;
+import '../test/fake_network.dart';
+import '../test/live_test.dart' show stateOf;
 import '../test/position_test.dart' as chess;
 
 /// Antwortet nach Vorgabe, analysiert aber wirklich.
@@ -71,7 +74,7 @@ void main() {
   Widget app(Widget home) => MaterialApp(
     debugShowCheckedModeBanner: false,
     theme: buildTheme(),
-    builder: (_, child) => AppVersion(version: '1.8.5', child: child!),
+    builder: (_, child) => AppVersion(version: '1.9.0', child: child!),
     home: home,
   );
 
@@ -89,6 +92,7 @@ void main() {
       tester,
       VibessApp(
         profile: profile,
+        network: FakeNetwork(),
         brain: FakeBrain(['e7e5']),
         version: await loadAppVersion(),
       ),
@@ -131,8 +135,9 @@ void main() {
       tester,
       VibessApp(
         profile: await Profile.load(),
+        network: FakeNetwork(),
         brain: FakeBrain(['e7e5']),
-        version: '1.8.5',
+        version: '1.9.0',
       ),
     );
     await save(tester, 'stumm_start');
@@ -159,8 +164,9 @@ void main() {
       tester,
       VibessApp(
         profile: await Profile.load(),
+        network: FakeNetwork(),
         brain: FakeBrain(['e7e5', 'b8c6', 'g8f6']),
-        version: '1.8.5',
+        version: '1.9.0',
       ),
     );
     await tester.tap(find.text('Weiß'));
@@ -234,6 +240,7 @@ void main() {
           playerColor: white,
           brain: FakeBrain([], better: {3: 'g1f3'}),
           sounds: Sounds(isOn: () => false),
+          vibiElo: 640,
           playerScore: 1,
           ending: Ending.checkmate,
         ),
@@ -358,6 +365,7 @@ void main() {
       tester,
       VibessApp(
         profile: await Profile.load(),
+        network: FakeNetwork(),
         brain: FakeBrain(['e7e5', 'b8c6', 'g8f6']),
         version: await loadAppVersion(),
       ),
@@ -413,6 +421,63 @@ void main() {
     }
     await shot('sieg');
 
+    // Übertragen und zuschauen.
+    final network = FakeNetwork();
+    await tester.pumpWidget(const SizedBox());
+    await show(
+      tester,
+      VibessApp(
+        profile: await Profile.load(),
+        network: network,
+        brain: FakeBrain(['e7e5']),
+        version: await loadAppVersion(),
+      ),
+      size: phone,
+    );
+    final host = LiveHost(network)
+      ..code = '59173'
+      ..update(
+        stateOf(
+          'e2e4 e7e5 g1f3 b8c6 f1c4',
+          message: 'Hm, lass mich überlegen …',
+          left: const Duration(minutes: 8, seconds: 41),
+        ),
+      );
+    await host.start();
+    await tester.tap(find.bySemanticsLabel('Partie zuschauen'));
+    await wait();
+    await tester.enterText(find.byType(TextField), '591');
+    await wait();
+    await shot('code');
+    await tester.enterText(find.byType(TextField), '59172');
+    await wait();
+    await save(tester, 'code_falsch');
+    await tester.enterText(find.byType(TextField), '59173');
+    await wait();
+    await wait();
+    await shot('zuschauen');
+    await tester.tap(find.text('ZUSCHAUEN BEENDEN'));
+    await wait();
+    host.dispose();
+    await tester.tap(find.text('Weiß'));
+    await wait();
+    await tester.tap(find.text('STARTEN'));
+    await wait();
+    await save(tester, 'fernseher_aus');
+    await tester.tap(find.byTooltip('Zuschauer'));
+    await wait();
+    await save(tester, 'zuschauer_aus');
+    await tester.tap(find.text('ZUSCHAUEN ERLAUBEN'));
+    await wait();
+    await shot('uebertragen');
+    tester.view.physicalSize = const Size(320, 568);
+    await wait();
+    await save(tester, 'uebertragen_klein');
+    await tester.tapAt(const Offset(3, 3));
+    await wait();
+    await save(tester, 'fernseher_an');
+    await tester.pumpWidget(const SizedBox());
+
     // Weiß übersieht, dass die Dame auf h4 ungedeckt steht.
     final replay = Position.start();
     final moves = <int>[];
@@ -429,6 +494,7 @@ void main() {
           playerColor: white,
           brain: _ReviewingBrain([]),
           sounds: Sounds(isOn: () => false),
+          vibiElo: 640,
           playerScore: 0,
           ending: Ending.resigned,
         ),

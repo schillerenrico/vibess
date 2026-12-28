@@ -6,7 +6,7 @@
 
 <p align="center">
   Schach gegen Vibi, für Windows und Android.<br>
-  Komplett offline, ohne Konto und ohne Werbung.
+  Spielt offline, ohne Konto und ohne Werbung. Freunde können per Code live zuschauen.
 </p>
 
 <p align="center">
@@ -66,6 +66,20 @@ Nach der Partie spielt **ANALYSE** sie noch einmal ab. Hattest du einen deutlich
 
 **WEITER** setzt die Wiedergabe fort, mit den Pfeilknöpfen daneben gehst du Zug für Zug vor und zurück. Die Punkte im Balken oben zeigen, wo es etwas zu sehen gibt.
 
+## Anderen zuschauen
+
+<p>
+  <img src="docs/uebertragen.png" width="24%" alt="Fenster mit dem Code der eigenen Partie">
+  <img src="docs/code.png" width="24%" alt="Eingabe des Codes in fünf Kästchen">
+  <img src="docs/zuschauen.png" width="24%" alt="Blick auf eine fremde Partie, der letzte Zug ist markiert">
+</p>
+
+**Deine Partie zeigen:** Tippe in der Partie oben links auf den Fernseher und dann auf **ZUSCHAUEN ERLAUBEN**. Gib den fünfstelligen Code weiter. Solange du überträgst, ist der Fernseher gelb, daneben steht die Zahl der Zuschauer. Schaltest du **Neue Zuschauer erlauben** aus, kommt niemand mehr dazu; wer schon zuschaut, bleibt dabei. Mit der Partie endet auch die Übertragung, die nächste bekommt einen neuen Code.
+
+**Zuschauen:** Tippe auf der Startseite auf **PARTIE ZUSCHAUEN** und gib den Code ein. Du siehst jeden Zug, Vibis Kommentare und die Uhr. Reißt die Verbindung ab, kommst du mit demselben Code wieder hinein, solange die Partie übertragen wird.
+
+Beide Geräte brauchen Internet und dieselbe Version von Vibess. Manche Netze, vor allem im Mobilfunk oder in Firmen, lassen keine direkte Verbindung zu. Dann hilft oft ein anderes WLAN.
+
 ## Einstellungen
 
 <img src="docs/einstellungen.png" width="240" align="right" alt="Einstellungen für Gegner, Bedenkzeit und Ton">
@@ -89,7 +103,11 @@ Unter Windows sieht alles genauso aus, gespielt wird mit der Maus.
 
 ## Deine Daten
 
-Elo, Statistik und Einstellungen liegen nur auf deinem Gerät. Vibess sendet nichts ins Internet.
+Elo, Statistik und Einstellungen liegen nur auf deinem Gerät. Ins Internet geht Vibess nur, wenn du eine Partie überträgst oder einer zuschaust:
+
+- Die Partie läuft verschlüsselt direkt zwischen den Geräten, ohne Server dazwischen. Dabei erfahren beide Seiten die IP-Adresse der anderen.
+- Damit sich die Geräte per Code finden, vermittelt der öffentliche Dienst [PeerJS](https://peerjs.com). STUN-Server von Cloudflare und Google teilen jedem Gerät seine Adresse im Internet mit. Diese Dienste sehen deine IP-Adresse, aber nicht die Partie.
+- Wer den Code kennt oder errät, kann zuschauen, solange du neue Zuschauer erlaubst.
 
 ## Verwendetes
 

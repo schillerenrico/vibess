@@ -2,11 +2,14 @@ import 'package:material_ui/material_ui.dart' hide Page;
 
 import '../chess/position.dart';
 import '../services/brain.dart';
+import '../services/live/network.dart';
 import '../services/profile.dart';
 import '../services/sounds.dart';
 import 'game_screen.dart';
+import 'live_dialogs.dart';
 import 'pieces.dart';
 import 'theme.dart';
+import 'watch_screen.dart';
 import 'widgets.dart';
 
 /// Erster Bildschirm: Weiß oder Schwarz, ein Tipp startet die Partie.
@@ -14,11 +17,13 @@ class StartScreen extends StatelessWidget {
   final Profile profile;
   final Brain brain;
   final Sounds sounds;
+  final LiveNetwork network;
   const StartScreen({
     super.key,
     required this.profile,
     required this.brain,
     required this.sounds,
+    required this.network,
   });
 
   /// Nennt vor dem Start, wie stark Vibi spielt.
@@ -38,8 +43,21 @@ class StartScreen extends StatelessWidget {
           profile: profile,
           brain: brain,
           sounds: sounds,
+          network: network,
           playerColor: color,
         ),
+      ),
+    );
+  }
+
+  Future<void> _watch(BuildContext context) async {
+    final watch = await openCodeEntry(context, network);
+    if (watch == null) return;
+    if (!context.mounted) return watch.close();
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            WatchScreen(watch: watch, profile: profile, sounds: sounds),
       ),
     );
   }
@@ -47,6 +65,39 @@ class StartScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Page(
     onSettings: () => openSettings(context, profile),
+    bottom: Padding(
+      padding: const EdgeInsets.fromLTRB(20, 10, 20, 16),
+      child: ValueListenableBuilder(
+        valueListenable: network.online,
+        builder: (context, online, _) => ChunkyButton(
+          primary: true,
+          label: 'Partie zuschauen',
+          onPressed: () => _watch(context),
+          child: ExcludeSemantics(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+                children: [
+                  Icon(
+                    online ? Icons.tv_rounded : Icons.tv_off_rounded,
+                    color: Palette.background,
+                  ),
+                  const SizedBox(width: 10),
+                  Text(
+                    'PARTIE ZUSCHAUEN',
+                    style: textStyle(
+                      16,
+                      weight: 900,
+                      color: Palette.background,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
     child: ListenableBuilder(
       listenable: profile,
       builder: (context, _) => Column(
@@ -102,6 +153,7 @@ class StartScreen extends StatelessWidget {
         profile.vibiMuted
             ? 'Mmh-mmh mmmh Mh...'
             : 'Möchtest du Weiß oder Schwarz spielen?',
+        elo: profile.opponentElo,
         note: profile.vibiMuted ? 'Vibi ist stumm geschaltet' : null,
         muted: profile.vibiMuted,
         wide: true,

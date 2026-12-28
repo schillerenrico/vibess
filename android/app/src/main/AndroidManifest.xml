@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Nur zum Übertragen und Zuschauen von Partien. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="Vibess"
         android:name="${applicationName}"

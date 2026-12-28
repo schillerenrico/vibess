@@ -1,17 +1,23 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:vibess/chess/game.dart';
 import 'package:vibess/chess/position.dart';
 import 'package:vibess/chess/review.dart';
 import 'package:vibess/main.dart';
 import 'package:vibess/services/brain.dart';
+import 'package:vibess/services/live/live.dart';
+import 'package:vibess/services/live/network.dart';
 import 'package:vibess/services/profile.dart';
 import 'package:vibess/services/sounds.dart';
 import 'package:vibess/ui/board_view.dart';
+import 'package:vibess/ui/live_dialogs.dart';
 import 'package:vibess/ui/result_banner.dart';
 import 'package:vibess/ui/vibi.dart';
 import 'package:vibess/ui/widgets.dart' show Logo;
 
+import 'fake_network.dart';
+import 'live_test.dart' show stateOf;
 import 'position_test.dart' as chess;
 
 /// Spielt vorgegebene Antworten und bemängelt vorgegebene Züge.
@@ -61,6 +67,7 @@ class FakeSounds extends Sounds {
 void main() {
   late Profile profile;
   late FakeSounds sounds;
+  late FakeNetwork network;
 
   Future<void> open(
     WidgetTester tester,
@@ -76,8 +83,14 @@ void main() {
     SharedPreferences.setMockInitialValues(stored);
     profile = await Profile.load();
     sounds = FakeSounds(isOn: () => profile.soundOn);
+    network = FakeNetwork();
     await tester.pumpWidget(
-      VibessApp(profile: profile, brain: brain, sounds: sounds),
+      VibessApp(
+        profile: profile,
+        brain: brain,
+        sounds: sounds,
+        network: network,
+      ),
     );
   }
 
@@ -502,7 +515,7 @@ void main() {
     final logo = tester.getRect(find.byType(Logo));
     expect((logo.left + parts.first.right) / 2, closeTo(200, 1));
     final label = tester.getRect(find.textContaining(RegExp(r'v\d*$')));
-    expect(label.top, parts.first.top);
+    expect(label.top, parts.first.top + 1);
     expect(label.right, greaterThan(parts.first.right));
     tester.view.physicalSize = const Size(1200, 800);
     await tester.pumpAndSettle();
@@ -518,7 +531,12 @@ void main() {
     final version = await loadAppVersion();
     expect(version, matches(r'^\d+\.\d+\.\d+$'));
     await tester.pumpWidget(
-      VibessApp(profile: profile, brain: FakeBrain([]), version: version),
+      VibessApp(
+        profile: profile,
+        brain: FakeBrain([]),
+        network: network,
+        version: version,
+      ),
     );
     expect(find.textContaining('v$version'), findsOneWidget);
   });
@@ -529,5 +547,138 @@ void main() {
     await tester.pumpAndSettle();
     await start(tester, 'Weiß');
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Partie übertragen', (tester) async {
+    await open(tester, FakeBrain(['e7e5', 'b8c6']));
+    await start(tester, 'Weiß');
+    expect(find.text('Vibi (100):'), findsOneWidget);
+    await tester.tap(find.byTooltip('Zuschauer'));
+    await tester.pumpAndSettle();
+    // Der Code steht schon da, gilt aber noch nicht.
+    final code = tester
+        .widgetList<Text>(
+          find.descendant(
+            of: find.byType(CodeBoxes),
+            matching: find.byType(Text),
+          ),
+        )
+        .map((digit) => digit.data)
+        .join();
+    expect(code, matches(r'^\d{5}$'));
+    await expectLater(
+      LiveWatch.join(network, code),
+      throwsA(LiveError.invalidCode),
+    );
+    await tester.tap(find.text('ZUSCHAUEN ERLAUBEN'));
+    await tester.pumpAndSettle();
+    expect(find.text('ZUSCHAUEN BEENDEN'), findsOneWidget);
+    final watch = await LiveWatch.join(network, code);
+    // Ein Klick daneben schließt das Fenster.
+    await tester.tapAt(const Offset(5, 850));
+    await tester.pumpAndSettle();
+    expect(find.byType(CodeBoxes), findsNothing);
+    expect(find.text('1'), findsOneWidget);
+
+    // Auswählen allein sieht niemand, den Zug und Vibis Antwort schon.
+    final before = watch.state.value;
+    await tapSquare(tester, 'e2');
+    expect(watch.state.value, same(before));
+    await tapSquare(tester, 'e4');
+    await tester.pump(const Duration(seconds: 2));
+    expect(watch.state.value.moves, hasLength(2));
+    expect(watch.state.value.message, 'Ich spiele e5. Du bist dran.');
+    expect(watch.state.value.ticking, isTrue);
+
+    // Verlässt der Spieler die Partie, ist Schluss.
+    await tester.tap(find.text('AUFGEBEN'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('PARTIE NICHT WERTEN'));
+    await tester.pumpAndSettle();
+    expect(await watch.ended, LiveError.ended);
+  });
+
+  testWidgets('Zuschauen', (tester) async {
+    await open(tester, FakeBrain([]));
+    final host = LiveHost(network)
+      ..code = '12345'
+      ..update(stateOf('e2e4 e7e5', message: 'Ich spiele e5. Du bist dran.'));
+    await host.start();
+    await tester.tap(find.bySemanticsLabel('Partie zuschauen'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '54321');
+    await tester.pumpAndSettle();
+    expect(find.text('Ungültiger Code'), findsOneWidget);
+    host.admitting = false;
+    await tester.enterText(find.byType(TextField), '12345');
+    await tester.pumpAndSettle();
+    expect(find.text('Ungültiger Code'), findsOneWidget);
+    host.admitting = true;
+    await tester.enterText(find.byType(TextField), '12345');
+    await tester.pumpAndSettle();
+
+    expect(find.text('Vibi (700):'), findsOneWidget);
+    expect(find.text('ELO 640'), findsOneWidget);
+    expect(find.text('Ich spiele e5. Du bist dran.'), findsOneWidget);
+    expect(names(board(tester).marked), {'e7', 'e5'});
+    // Tippen auf das Brett bewirkt nichts.
+    await tapSquare(tester, 'd2');
+    expect(board(tester).selected, isNull);
+
+    host.update(stateOf('e2e4 e7e5 d1h5 b8c6 f1c4 g8f6'));
+    await tester.pumpAndSettle();
+    host.update(
+      stateOf(
+        'e2e4 e7e5 d1h5 b8c6 f1c4 g8f6 h5f7',
+        message: 'Schachmatt! Stark gespielt.',
+        ending: Ending.checkmate,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(names(board(tester).marked), {'h5', 'f7'});
+    expect(squareName(board(tester).fallen!), 'e8');
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.byType(ResultBanner), findsOneWidget);
+    expect(find.text('+10'), findsOneWidget);
+    expect(sounds.played.last, Sound.win);
+
+    host.stop();
+    await tester.pumpAndSettle();
+    expect(find.text('Die Übertragung wurde beendet.'), findsOneWidget);
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(find.text('Weiß'), findsOneWidget);
+
+    // Selbst gehen, ohne Meldung.
+    await host.start();
+    await tester.tap(find.bySemanticsLabel('Partie zuschauen'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '12345');
+    await tester.pumpAndSettle();
+    expect(host.viewers, 1);
+    await tester.tap(find.text('ZUSCHAUEN BEENDEN'));
+    await tester.pumpAndSettle();
+    expect(host.viewers, 0);
+    expect(find.text('Zuschauen beendet'), findsNothing);
+    expect(find.text('Weiß'), findsOneWidget);
+    expect(profile.games, 0);
+    host.dispose();
+  });
+
+  testWidgets('Ohne Internet', (tester) async {
+    await open(tester, FakeBrain([]));
+    network.online.value = false;
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.tv_off_rounded), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Partie zuschauen'));
+    await tester.pumpAndSettle();
+    expect(find.text('Kein Internet'), findsOneWidget);
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    await start(tester, 'Weiß');
+    expect(find.byIcon(Icons.tv_off_rounded), findsOneWidget);
+    await tester.tap(find.byTooltip('Zuschauer'));
+    await tester.pumpAndSettle();
+    expect(find.text('Kein Internet'), findsOneWidget);
   });
 }
