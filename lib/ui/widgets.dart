@@ -261,8 +261,8 @@ class Panel extends StatelessWidget {
 class VibiSays extends StatefulWidget {
   final String text;
 
-  /// Vibis Spielstärke, steht neben dem Namen.
-  final int elo;
+  /// Vibis Spielstärke, steht neben dem Namen; null, wenn es nicht mitspielt.
+  final int? elo;
 
   /// Anmerkung in der Zeile darunter.
   final String? note;
@@ -272,7 +272,8 @@ class VibiSays extends StatefulWidget {
   /// Steckt im Sack; angetippt nuschelt es etwas anderes als [text].
   final bool muted;
 
-  /// Die Sprechblase reicht immer bis zum rechten Rand.
+  /// Die Sprechblase reicht immer bis zum rechten Rand und wächst mit dem
+  /// Text nach oben.
   final bool wide;
   const VibiSays(
     this.text, {
@@ -349,7 +350,10 @@ class _VibiSaysState extends State<VibiSays> {
 
   @override
   Widget build(BuildContext context) => Container(
-    height: VibiSays.heightFor(widget.size),
+    height: widget.wide ? null : VibiSays.heightFor(widget.size),
+    constraints: widget.wide
+        ? BoxConstraints(minHeight: VibiSays.heightFor(widget.size))
+        : null,
     padding: const EdgeInsets.symmetric(horizontal: 14),
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.end,
@@ -387,14 +391,18 @@ class _VibiSaysState extends State<VibiSays> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Vibi (${widget.elo}):',
+                          widget.elo == null
+                              ? 'Vibi:'
+                              : 'Vibi (${widget.elo}):',
                           style: textStyle(11, color: Palette.muted),
                         ),
                         Flexible(
                           child: Text(
                             _text,
-                            maxLines: 3,
-                            overflow: TextOverflow.ellipsis,
+                            maxLines: widget.wide ? null : 3,
+                            overflow: widget.wide
+                                ? null
+                                : TextOverflow.ellipsis,
                             style: textStyle(15),
                           ),
                         ),
@@ -613,7 +621,7 @@ class BoardArea extends StatelessWidget {
   /// Was Vibi sagt; null, wenn es stumm und damit nicht zu sehen ist.
   final String? text;
   final VibiMood mood;
-  final int vibiElo;
+  final int? vibiElo;
   final Widget board;
 
   /// Liegt über dem Brett.

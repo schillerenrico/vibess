@@ -6,6 +6,7 @@ import 'package:vibess/chess/position.dart';
 import 'package:vibess/chess/review.dart';
 import 'package:vibess/main.dart';
 import 'package:vibess/services/brain.dart';
+import 'package:vibess/services/live/duel.dart';
 import 'package:vibess/services/live/live.dart';
 import 'package:vibess/services/live/network.dart';
 import 'package:vibess/services/profile.dart';
@@ -34,12 +35,7 @@ class FakeBrain extends Brain {
   }
 
   @override
-  Future<MoveReview> review(
-    String fen,
-    List<int> earlier,
-    int played, {
-    int? recapture,
-  }) async {
+  Future<MoveReview> review(String fen, List<int> earlier, int played) async {
     final position = Position.fromFen(fen);
     final move = better[position.fullmoves];
     if (move != null) {
@@ -545,6 +541,9 @@ void main() {
     await open(tester, FakeBrain([]));
     tester.view.physicalSize = const Size(320, 568);
     await tester.pumpAndSettle();
+    // Was nicht auf den Schirm passt, lässt sich herscrollen.
+    await tester.ensureVisible(find.text('Weiß'));
+    await tester.pumpAndSettle();
     await start(tester, 'Weiß');
     expect(tester.takeException(), isNull);
   });
@@ -670,6 +669,11 @@ void main() {
     network.online.value = false;
     await tester.pumpAndSettle();
     expect(find.byIcon(Icons.tv_off_rounded), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Gegen Menschen spielen'));
+    await tester.pumpAndSettle();
+    expect(find.text('Kein Internet'), findsOneWidget);
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsLabel('Partie zuschauen'));
     await tester.pumpAndSettle();
     expect(find.text('Kein Internet'), findsOneWidget);
@@ -680,5 +684,268 @@ void main() {
     await tester.tap(find.byTooltip('Zuschauer'));
     await tester.pumpAndSettle();
     expect(find.text('Kein Internet'), findsOneWidget);
+  });
+
+  String shownCode(WidgetTester tester) => tester
+      .widgetList<Text>(
+        find.descendant(
+          of: find.byType(CodeBoxes),
+          matching: find.byType(Text),
+        ),
+      )
+      .map((digit) => digit.data)
+      .join();
+
+  testWidgets('Gegen Menschen als Host', (tester) async {
+    await open(tester, FakeBrain([]), stored: {'minutesWhite': 5});
+    await tester.tap(find.bySemanticsLabel('Gegen Menschen spielen'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Warte auf Mitspieler …'), findsOneWidget);
+    final code = shownCode(tester);
+    // Als Zuschauer kommt man damit nicht hinein.
+    await expectLater(
+      LiveWatch.join(network, code),
+      throwsA(LiveError.invalidCode),
+    );
+    final guest = await Duel.join(network, code);
+    DuelGame? game;
+    guest.onStart = (started) => game = started;
+    await tester.pumpAndSettle();
+
+    // Zurück auf der Startseite; ohne bereiten Gast geht es nicht los.
+    expect(find.byType(CodeBoxes), findsNothing);
+    expect(find.text('WARTE AUF MITSPIELER …'), findsOneWidget);
+    expect(guest.hostMinutes, [5, 10]);
+    await tester.tap(find.text('Weiß'));
+    await tester.pumpAndSettle();
+    expect(find.text('Noch einen Moment'), findsOneWidget);
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    guest.announce(ready: true);
+    await tester.pumpAndSettle();
+    expect(find.text('MIT SPIELER VERBUNDEN'), findsOne);
+    expect(
+      find.textContaining('Heute spielst du gegen einen echten Spieler.'),
+      findsOne,
+    );
+    await tester.tap(find.text('Weiß'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Bedenkzeit für jeden: 5 Min.'), findsOne);
+    await tester.tap(find.text('STARTEN'));
+    await tester.pumpAndSettle();
+    expect((game!.playerColor, game!.minutes), (black, 5));
+    final events = <DuelEvent>[];
+    game!.events.listen(events.add);
+
+    expect(find.text('Vibi:'), findsOneWidget);
+    await tapSquare(tester, 'e2');
+    expect(names(board(tester).allowed), {'e3', 'e4'});
+    await tapSquare(tester, 'e4');
+    await tester.pumpAndSettle();
+    final position = Position.start();
+    final sent = events.single as DuelMove;
+    expect((sent.ply, sent.move), (0, chess.find(position, 'e2e4')));
+    position.make(sent.move);
+    expect(find.text('Dein Mitspieler überlegt …'), findsOneWidget);
+    // Solange der andere dran ist, geht nichts.
+    await tapSquare(tester, 'd2');
+    expect(board(tester).selected, isNull);
+    await tester.pump(const Duration(seconds: 3));
+    expect(find.text('GEGNER 4:57'), findsOneWidget);
+    // Die stehende Uhr ist abgeblendet.
+    double shown(String name) => tester
+        .widget<AnimatedOpacity>(
+          find.ancestor(
+            of: find.textContaining(RegExp('^$name ')),
+            matching: find.byType(AnimatedOpacity),
+          ),
+        )
+        .opacity;
+    expect(shown('GEGNER'), 1);
+    expect(shown('DU'), lessThan(1));
+
+    game!.sendMove(
+      1,
+      chess.find(position, 'e7e5'),
+      const Duration(minutes: 4, seconds: 30),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Dein Mitspieler spielt e5. Du bist dran.'), findsOne);
+    expect(find.text('GEGNER 4:30'), findsOneWidget);
+    expect(shown('GEGNER'), lessThan(1));
+    expect(shown('DU'), 1);
+    expect(names(board(tester).marked), {'e7', 'e5'});
+
+    // Einstellungen halten die Uhr gegen einen Menschen nicht an.
+    await tester.tap(find.byTooltip('Einstellungen'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 20));
+    await tester.tap(find.byTooltip('Schließen'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining(RegExp(r'^DU 4:(39|40)$')), findsOneWidget);
+
+    await tester.tap(find.text('AUFGEBEN'));
+    await tester.pumpAndSettle();
+    expect(find.text('PARTIE NICHT WERTEN'), findsNothing);
+    await tester.tap(find.text('AUFGEBEN').last);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 2));
+    expect(events.last, isA<DuelResigned>());
+    expect((profile.elo, profile.games), (100, 0));
+    await tester.tap(find.text('WEITER'));
+    await tester.pumpAndSettle();
+
+    // Die Verbindung bleibt für die nächste Partie.
+    expect(find.text('WARTE AUF MITSPIELER …'), findsOneWidget);
+    guest.leave();
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Dein Mitspieler hat die Verbindung getrennt.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('Gegen Menschen spielen'), findsOneWidget);
+  });
+
+  testWidgets('Gegen Menschen als Gast', (tester) async {
+    await open(tester, FakeBrain([]));
+    Duel? host;
+    final lobby = DuelLobby(network, (duel) => host = duel);
+    await lobby.start();
+    Future<void> connect() async {
+      // Im selben Test teilen sich beide Seiten den gemerkten Code.
+      final code = lobby.code;
+      await tester.tap(find.bySemanticsLabel('Gegen Menschen spielen'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.text('Code eingeben'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), code);
+      await tester.pumpAndSettle();
+    }
+
+    await connect();
+    host!.announce(ready: true, minutes: [3, 0]);
+    await tester.pumpAndSettle();
+    expect(host!.partnerReady, isTrue);
+    expect(find.text('WARTE AUF HOST …'), findsOneWidget);
+    // Der Gast sieht die Zeiten des Hosts und kann nur trennen.
+    expect(find.text('3 Min.'), findsOneWidget);
+    expect(find.text('Kein Zeitlimit'), findsOneWidget);
+    expect(find.byTooltip('Einstellungen'), findsNothing);
+    await tester.tap(find.text('Weiß'));
+    await tester.pumpAndSettle();
+    expect(find.text('STARTEN'), findsNothing);
+
+    var game = host!.start(white, 3);
+    await tester.pumpAndSettle();
+    expect(board(tester).flipped, isTrue);
+    expect(find.text('Viel Erfolg! Dein Mitspieler beginnt.'), findsOneWidget);
+    final position = Position.start();
+    for (final (ply, move) in ['f2f3', 'g2g4'].indexed) {
+      final found = chess.find(position, move);
+      game.sendMove(ply * 2, found, const Duration(minutes: 2));
+      position.make(found);
+      await tester.pumpAndSettle();
+      final (from, to) = ply == 0 ? ('e7', 'e5') : ('d8', 'h4');
+      await tapSquare(tester, from);
+      await tapSquare(tester, to);
+      await tester.pumpAndSettle();
+      position.make(chess.find(position, '$from$to'));
+    }
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('Schachmatt! Stark gespielt.'), findsOneWidget);
+    expect(find.byType(ResultBanner), findsOneWidget);
+    expect(profile.games, 0);
+    expect(host!.partnerReady, isFalse);
+    await tester.tap(find.byType(ResultBanner));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('WEITER'));
+    await tester.pumpAndSettle();
+    expect(host!.partnerReady, isTrue);
+
+    // Zweite Partie: Der Host lässt seine Zeit ablaufen.
+    game = host!.start(white, 1);
+    await tester.pumpAndSettle();
+    game.sendTimedOut();
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Die Zeit deines Mitspielers ist um. Du gewinnst!'),
+      findsOneWidget,
+    );
+    await tester.pump(const Duration(seconds: 2));
+    await tester.tap(find.byType(ResultBanner));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('WEITER'));
+    await tester.pumpAndSettle();
+
+    // Dritte Partie: Ein unmöglicher Zug beendet sie.
+    game = host!.start(white, 0);
+    await tester.pumpAndSettle();
+    game.sendMove(0, chess.find(Position.start(), 'e2e4') + 1, null);
+    await tester.pumpAndSettle();
+    expect(find.text('Verbindung beendet'), findsOneWidget);
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BoardView), findsNothing);
+
+    // Selbst trennen, ohne Meldung.
+    await lobby.start();
+    await connect();
+    final last = host!;
+    await tester.tap(find.text('VERBINDUNG TRENNEN'));
+    await tester.pumpAndSettle();
+    expect(await last.ended, LiveError.ended);
+    expect(find.text('Verbindung beendet'), findsNothing);
+    expect(find.bySemanticsLabel('Gegen Menschen spielen'), findsOneWidget);
+    lobby.dispose();
+  });
+
+  testWidgets('Mitspieler verschwindet mitten in der Partie', (tester) async {
+    await open(tester, FakeBrain([]));
+    await tester.tap(find.bySemanticsLabel('Gegen Menschen spielen'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    final guest = await Duel.join(network, shownCode(tester));
+    guest.announce(ready: true);
+    await tester.pumpAndSettle();
+    await start(tester, 'Schwarz');
+    expect(find.byType(BoardView), findsOneWidget);
+    guest.leave();
+    await tester.pumpAndSettle();
+    expect(find.byType(BoardView), findsNothing);
+    expect(find.text('Verbindung beendet'), findsOneWidget);
+    expect(profile.games, 0);
+  });
+
+  testWidgets('Zuschauer einer Partie zwischen Menschen', (tester) async {
+    await open(tester, FakeBrain([]));
+    final host = LiveHost(network)
+      ..update(
+        LiveState(
+          moves: const [],
+          playerColor: black,
+          elo: 500,
+          vibiElo: null,
+          message: 'Dein Mitspieler gibt auf. Du gewinnst!',
+          left: const Duration(minutes: 3),
+          otherLeft: const Duration(minutes: 2),
+          ending: Ending.resigned,
+          score: 1,
+        ),
+      );
+    await host.start();
+    await tester.tap(find.bySemanticsLabel('Partie zuschauen'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), host.code);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('Vibi:'), findsOneWidget);
+    expect(find.text('GEGNER 2:00'), findsOneWidget);
+    expect(find.text('SPIELER 3:00'), findsOneWidget);
+    expect(sounds.played.last, Sound.win);
+    host.dispose();
   });
 }

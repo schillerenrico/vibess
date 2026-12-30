@@ -1,9 +1,26 @@
 import 'dart:math';
 
 import 'engine.dart';
+import 'game.dart';
 import 'position.dart';
+import 'tactics.dart';
 
-enum Grade { normal, excellent, slip, blunder }
+enum Grade {
+  normal,
+
+  /// Eine gute Idee, die noch nichts gewinnt.
+  good,
+
+  /// Eine Taktik, die etwas einbringt.
+  excellent,
+
+  /// Der Zug schadet nicht, ließ aber etwas liegen.
+  missed,
+  slip,
+  blunder;
+
+  bool get praised => this == good || this == excellent;
+}
 
 /// Ergebnis der Analyse eines Spielerzugs. [better] ist nur gesetzt, wenn ein
 /// anderer Zug deutlich besser gewesen wäre.
@@ -23,8 +40,14 @@ double _chance(int score) => 2 / (1 + exp(-0.00368 * score)) - 1;
 /// Bauer in ausgeglichener Stellung.
 const _threshold = 0.12;
 
+/// Eine übersehene Taktik ist schon früher einen Hinweis wert.
+const _tacticThreshold = 0.07;
+
 /// Ab hier ist es ein großer Fehler.
 const _blunder = 0.3;
+
+/// Bis hier ist ein Zug praktisch so gut wie der beste.
+const _asGood = 0.03;
 
 const _namesAccusative = [
   '', 'einen Bauern', 'einen Springer', 'einen Läufer', //
@@ -36,13 +59,10 @@ const _namesOwn = [
 ];
 const _values = [0, 1, 3, 3, 5, 9, 100];
 
-/// [recapture] ist das Feld, auf dem der Gegner gerade geschlagen hat:
-/// Zurückschlagen ist selbstverständlich und bekommt kein Lob.
 MoveReview reviewMove(
   String fen,
   List<int> earlier,
   int played, {
-  int? recapture,
   int timeMs = 350,
   int depth = 40,
 }) {
@@ -68,61 +88,206 @@ MoveReview reviewMove(
       reply = answer.move;
     }
   }
-  final replyWins = reply != 0 && _winsPiece(position, reply)
-      ? kindOf(position.board[moveTo(reply)])
-      : 0;
   position.unmake();
 
-  MoveReview result(Grade grade, [String comment = '', int? better]) =>
-      MoveReview(grade: grade, better: better, comment: comment);
+  if (mate) {
+    return const MoveReview(
+      grade: Grade.excellent,
+      comment: 'Schachmatt! Stark gespielt.',
+    );
+  }
+  if (forced) return const MoveReview();
 
-  if (mate) return result(Grade.excellent, 'Schachmatt! Stark gespielt.');
-  if (forced) return result(Grade.normal);
+  final look = _Look(position, max(40, timeMs ~/ 5), depth);
   final loss = _chance(best.score) - _chance(score);
   final missedMate =
       best.score > mateBound &&
       mateScore - best.score <= 5 &&
       score < mateBound;
-  if (!missedMate && loss < _threshold) {
-    final victim = kindOf(position.board[moveTo(played)]);
-    if (loss < 0.03 &&
-        moveTo(played) != recapture &&
-        _winsPiece(position, played)) {
-      return result(
-        Grade.excellent,
-        'Gut gesehen, damit gewinnst du ${_namesAccusative[victim]}!',
-      );
-    }
-    return result(Grade.normal);
+  if (!missedMate) {
+    if (loss < _asGood) return _praise(look, played, score);
+    if (loss < _tacticThreshold) return _praiseIdea(look, played);
+  }
+
+  final found = look.tactic(best.move);
+  if (!missedMate && loss < _threshold && found == null) {
+    return const MoveReview();
+  }
+
+  // Was der beste Zug gebracht und was der gespielte gekostet hätte.
+  final won = look.line(best.move).gain;
+  var lost = 0, hanging = 0;
+  Tactic? threat;
+  var threatMove = '';
+  if (reply != 0) {
+    final taken = look.victim(played);
+    position.make(played);
+    lost = look.line(reply).gain - pieceValues[taken];
+    if (_winsPiece(position, reply)) hanging = look.victim(reply);
+    threat = look.tactic(reply);
+    threatMove = position.notation(reply);
+    position.unmake();
   }
 
   final better = position.notation(best.move);
-  final comment = () {
-    if (best.score > mateBound) {
-      final moves = (mateScore - best.score + 1) ~/ 2;
-      return moves == 1
-          ? '$better wäre Matt gewesen!'
-          : 'Mit $better war Matt in $moves Zügen drin.';
-    }
-    if (score < -mateBound) {
-      return 'Vorsicht, hier droht Matt! $better hätte geholfen.';
-    }
-    if (_winsPiece(position, best.move)) {
-      final victim = kindOf(position.board[moveTo(best.move)]);
-      return 'Mit $better konntest du ${_namesAccusative[victim]} gewinnen.';
-    }
-    if (replyWins != 0) {
-      return 'Nach deinem Zug hängt ${_namesOwn[replyWins]}. '
-          'Besser war $better.';
-    }
-    return '$better war hier stärker als '
-        '${position.notation(played)}.';
-  }();
-  return result(
-    loss >= _blunder ? Grade.blunder : Grade.slip,
-    comment,
-    best.move,
+  final harmless = lost < 2 && score > -mateBound && _chance(score) > -0.25;
+  final threatened = hanging != 0
+      ? 'Nach deinem Zug hängt ${_namesOwn[hanging]}. Besser war $better.'
+      : threat != null
+      ? 'Vorsicht, jetzt droht ${threat.motif.label} mit $threatMove! '
+            'Besser war $better.'
+      : null;
+  MoveReview result(String comment, {bool chance = false}) => MoveReview(
+    grade: chance && harmless
+        ? Grade.missed
+        : (loss >= _blunder ? Grade.blunder : Grade.slip),
+    better: best.move,
+    comment: comment,
   );
+
+  if (best.score > mateBound) {
+    final moves = (mateScore - best.score + 1) ~/ 2;
+    return result(
+      moves == 1
+          ? '$better wäre Matt gewesen!'
+          : 'Mit $better war Matt in $moves Zügen drin.',
+      chance: true,
+    );
+  }
+  if (score < -mateBound) {
+    return result('Vorsicht, hier droht Matt! $better hätte geholfen.');
+  }
+  // Der größere Schaden ist die wichtigere Nachricht.
+  if (threatened != null && lost >= 2 && lost > won) return result(threatened);
+  if (found != null) return result(found.missed(better), chance: true);
+  if (_winsPiece(position, best.move)) {
+    final victim = look.victim(best.move);
+    return result(
+      'Mit $better konntest du ${_namesAccusative[victim]} gewinnen.',
+      chance: true,
+    );
+  }
+  if (threatened != null) return result(threatened);
+  final own = position.notation(played);
+  if (lost >= 2 && lost > won) {
+    return result('Nach $own verlierst du Material. Besser war $better.');
+  }
+  if (won >= 2) {
+    return result('Mit $better konntest du Material gewinnen.', chance: true);
+  }
+  return result('$better war hier stärker als $own.');
+}
+
+/// Lob gibt es für Ideen, nicht fürs bloße Schlagen.
+MoveReview _praise(_Look look, int move, int score) {
+  if (look.tactic(move) case final tactic?) {
+    final quiet =
+        tactic.motif == Motif.enPassant || tactic.motif == Motif.promotion;
+    return MoveReview(
+      grade: quiet ? Grade.good : Grade.excellent,
+      comment: tactic.praise,
+    );
+  }
+  if (score > mateBound && mateScore - score <= 5) {
+    final moves = (mateScore - score + 1) ~/ 2;
+    return MoveReview(
+      grade: Grade.excellent,
+      comment: 'Sehr stark, das führt zum Matt in $moves Zügen!',
+    );
+  }
+  return _praiseIdea(look, move);
+}
+
+/// Eine Fesselung ist auch dann erwähnenswert, wenn ein anderer Zug eine Spur
+/// besser war.
+MoveReview _praiseIdea(_Look look, int move) => switch (look.quietPin(move)) {
+  null => const MoveReview(),
+  final pin => MoveReview(grade: Grade.good, comment: pin.praise),
+};
+
+/// Wie es nach einem Zug bei bestem Spiel weitergeht.
+class _Line {
+  /// Gewonnene Punkte insgesamt und davon gleich mit dem ersten Zug.
+  final int gain, first;
+
+  /// Arten der Figuren, die danach noch geschlagen wurden.
+  final Set<int> taken;
+  final bool mate;
+  const _Line(this.gain, this.first, this.taken, this.mate);
+}
+
+class _Look {
+  final Position position;
+  final int timeMs, depth;
+  _Look(this.position, this.timeMs, this.depth);
+
+  final _lines = <(int, int), _Line>{};
+
+  int victim(int move) =>
+      position.isEnPassant(move) ? pawn : kindOf(position.board[moveTo(move)]);
+
+  /// Spielt weiter, bis nach zwei eigenen Zügen Ruhe einkehrt.
+  _Line line(int move) => _lines[(position.hash, move)] ??= _follow(move);
+
+  _Line _follow(int move) {
+    final side = position.side, count = position.movesMade;
+    final start = materialLead(position, side);
+    position.make(move);
+    final first = materialLead(position, side) - start;
+    final taken = <int>{};
+    var mate = false;
+    for (var ply = 1; ply <= 10; ply++) {
+      if (position.legalMoves().isEmpty) {
+        mate = position.inCheck && position.side != side;
+        break;
+      }
+      final next = Engine(position).search(timeMs: timeMs, depth: depth).move;
+      if (ply > 4 && !position.isCapture(next)) break;
+      if (position.side == side && position.isCapture(next)) {
+        taken.add(victim(next));
+      }
+      position.make(next);
+    }
+    final gain = materialLead(position, side) - start;
+    position.unmakeTo(count);
+    return _Line(gain, first, taken, mate);
+  }
+
+  /// Das stärkste Motiv, das [move] wirklich etwas einbringt.
+  Tactic? tactic(int move) {
+    for (final tactic in tacticsOf(position, move)) {
+      if (tactic.motif == Motif.sacrifice) {
+        final line = this.line(move);
+        if (line.mate || line.gain >= 1) return tactic;
+      } else if (tactic.needsProfit) {
+        final line = this.line(move);
+        // Der Gewinn muss vom Motiv kommen, nicht vom ersten Schlagen. Nur den
+        // Verteidiger zu nehmen gehört selbst dazu.
+        final later = tactic.motif == Motif.removal
+            ? line.gain
+            : line.gain - line.first;
+        if (line.mate && tactic.targets.contains(king) ||
+            line.gain >= 2 &&
+                later >= 2 &&
+                tactic.prey.any(line.taken.contains)) {
+          return tactic;
+        }
+      } else {
+        return tactic;
+      }
+    }
+    return null;
+  }
+
+  /// Eine Fesselung, die nur lästig ist: eine Leichtfigur oder ein Turm vor
+  /// König oder Dame, der den Angreifer nicht selbst schlagen kann.
+  Tactic? quietPin(int move) {
+    for (final tactic in tacticsOf(position, move)) {
+      if (tactic.motif != Motif.pin || tactic.targets[1] < queen) continue;
+      if (tactic.by != queen && tactic.targets[0] != tactic.by) return tactic;
+    }
+    return null;
+  }
 }
 
 /// Schlägt der Zug etwas Ungedecktes oder etwas Wertvolleres?

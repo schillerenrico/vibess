@@ -15,6 +15,9 @@ enum LiveError implements Exception {
   const LiveError(this.text);
 }
 
+/// Wozu sich zwei Geräte verbinden. Derselbe Code meint je etwas anderes.
+enum Room { watch, play }
+
 /// Der Code ist gerade anderswo in Gebrauch.
 class CodeTaken implements Exception {}
 
@@ -42,11 +45,12 @@ abstract class LiveNetwork {
   /// Wirft [CodeTaken] oder [LiveError]. Wen [admits] ablehnt, der erfährt nur,
   /// dass der Code ungültig sei.
   Future<Door> open(
+    Room room,
     String code, {
     required LiveError? Function() admits,
     required void Function(Link link) onLink,
   });
 
   /// Wirft [LiveError].
-  Future<Link> join(String code);
+  Future<Link> join(Room room, String code);
 }

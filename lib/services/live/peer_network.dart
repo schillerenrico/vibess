@@ -22,7 +22,10 @@ const _patience = Duration(seconds: 20);
 /// Beschreibt eine Verbindung ohne Inhalt. Ganz ohne trennt der Vermittler.
 const _emptySdp = 'v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n';
 
-String _idOf(String code) => 'vibess-live-$code';
+String _idOf(Room room, String code) => switch (room) {
+  Room.watch => 'vibess-live-$code',
+  Room.play => 'vibess-play-$code',
+};
 
 /// Direkte Verbindungen per WebRTC.
 class PeerNetwork implements LiveNetwork {
@@ -41,18 +44,19 @@ class PeerNetwork implements LiveNetwork {
 
   @override
   Future<Door> open(
+    Room room,
     String code, {
     required LiveError? Function() admits,
     required void Function(Link link) onLink,
   }) async {
-    final door = _PeerDoor(_idOf(code), admits, onLink);
+    final door = _PeerDoor(_idOf(room, code), admits, onLink);
     await door._connect();
     return door;
   }
 
   @override
-  Future<Link> join(String code) async {
-    final host = _idOf(code);
+  Future<Link> join(Room room, String code) async {
+    final host = _idOf(room, code);
     final result = Completer<Link>();
     void fail(LiveError error) {
       if (!result.isCompleted) result.completeError(error);

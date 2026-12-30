@@ -37,7 +37,7 @@ class AnalysisScreen extends StatefulWidget {
   final Brain brain;
   final Sounds sounds;
   final bool vibiMuted;
-  final int vibiElo;
+  final int? vibiElo;
 
   /// Ausgang der Partie für den Spieler.
   final double playerScore;
@@ -98,7 +98,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
   MoveReview? get _praise {
     if (_hint != null || _ply == 0) return null;
     final review = _reviews[_ply - 1];
-    return review?.grade == Grade.excellent ? review : null;
+    return review?.grade.praised ?? false ? review : null;
   }
 
   /// Die Wiedergabe hat die Berechnung eingeholt.
@@ -134,20 +134,12 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
         moment.fen,
         moment.earlier,
         widget.moves[ply],
-        recapture: _capturedAt(ply - 1),
       );
       if (!mounted) return;
       final awaited = _waiting && ply == _ply;
       setState(() => _reviews[ply] = review);
       awaited ? _step() : _announce();
     }
-  }
-
-  /// Zielfeld des Zuges, wenn er etwas geschlagen hat.
-  int? _capturedAt(int ply) {
-    if (ply < 0) return null;
-    final target = moveTo(widget.moves[ply]);
-    return _moments[ply].board[target] != 0 ? target : null;
   }
 
   /// Lässt ein neu erschienenes Urteil kurz nach dem Zug erklingen.
@@ -276,10 +268,11 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
   /// Überschrift und Farbe unter dem Brett.
   (String, Color)? get _verdict {
     if (_hint case final hint?) {
-      return (
-        hint.grade == Grade.blunder ? 'Großer Fehler' : 'Kleiner Fehler',
-        Palette.red,
-      );
+      return switch (hint.grade) {
+        Grade.missed => ('Chance verpasst', Palette.yellow),
+        Grade.blunder => ('Großer Fehler', Palette.red),
+        _ => ('Kleiner Fehler', Palette.red),
+      };
     }
     if (_ply == _end) {
       final color = switch (widget.playerScore) {
@@ -297,7 +290,11 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
         color,
       );
     }
-    return _praise == null ? null : ('Exzellenter Zug!', Palette.green);
+    return switch (_praise?.grade) {
+      null => null,
+      Grade.good => ('Guter Zug!', Palette.green),
+      _ => ('Exzellenter Zug!', Palette.green),
+    };
   }
 
   List<int> get _mistakes => [
@@ -385,7 +382,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                     for (final MapEntry(:key, :value) in _reviews.entries)
                       if (value.better != null)
                         key / _end
-                      else if (value.grade == Grade.excellent)
+                      else if (value.grade.praised)
                         (key + 1) / _end,
                   ]),
                 ),
@@ -403,6 +400,9 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                       ? const {}
                       : {moveFrom(shown), moveTo(shown)},
                   markColor: switch ((hint, _praise)) {
+                    (MoveReview(grade: Grade.missed), _) => const Color(
+                      0x80FFB02E,
+                    ),
                     (_?, _) => const Color(0x8FD9534F),
                     (_, _?) => const Color(0x803EE07A),
                     _ => const Color(0x4DE0A060),

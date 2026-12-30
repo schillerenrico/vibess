@@ -44,6 +44,16 @@ class StatusBar extends StatelessWidget {
   final int lead;
   final bool limited;
   final ValueListenable<Duration> timeLeft;
+
+  /// Gegen einen Menschen steht dessen Zeit links statt der Elo.
+  final ValueListenable<Duration>? otherTime;
+
+  /// Wessen Uhr dann läuft: die des Spielers, die andere oder keine (null).
+  /// Die stehende ist abgeblendet.
+  final bool? playersClock;
+
+  /// Steht dann vor der Zeit des Spielers.
+  final String name;
   const StatusBar({
     super.key,
     required this.elo,
@@ -51,12 +61,16 @@ class StatusBar extends StatelessWidget {
     required this.lead,
     required this.limited,
     required this.timeLeft,
+    this.otherTime,
+    this.playersClock,
+    this.name = 'DU',
   });
+
+  static const _cool = Color(0xFFA3AEBB);
 
   @override
   Widget build(BuildContext context) {
     final leadColor = lead < 0 ? Palette.red : Palette.green;
-    const cool = Color(0xFFA3AEBB);
     return Container(
       decoration: BoxDecoration(
         border: Border.all(color: Palette.line, width: 2),
@@ -65,17 +79,22 @@ class StatusBar extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: _status(
-              null,
-              'ELO $elo',
-              cool,
-              extra: switch (eloChange) {
-                null => null,
-                0 => ('±0', Palette.muted),
-                final change when change < 0 => ('−${-change}', Palette.red),
-                final change => ('+$change', Palette.green),
-              },
-            ),
+            child: otherTime != null
+                ? _time(otherTime!, 'GEGNER', resting: playersClock == true)
+                : _status(
+                    null,
+                    'ELO $elo',
+                    _cool,
+                    extra: switch (eloChange) {
+                      null => null,
+                      0 => ('±0', Palette.muted),
+                      final change when change < 0 => (
+                        '−${-change}',
+                        Palette.red,
+                      ),
+                      final change => ('+$change', Palette.green),
+                    },
+                  ),
           ),
           const VerticalDivider(width: 2, thickness: 2, color: Palette.line),
           Expanded(
@@ -93,30 +112,46 @@ class StatusBar extends StatelessWidget {
           ),
           const VerticalDivider(width: 2, thickness: 2, color: Palette.line),
           Expanded(
-            child: ValueListenableBuilder(
-              valueListenable: timeLeft,
-              builder: (context, left, _) {
-                // Aufrunden, damit 0:00 erst bei abgelaufener Zeit erscheint.
-                final seconds = (left.inMilliseconds / 1000).ceil();
-                final color = limited && seconds <= 20 ? Palette.red : cool;
-                return _status(
-                  CustomPaint(
-                    size: const Size.square(17),
-                    painter: _DialPainter(seconds, color),
-                  ),
-                  !limited
-                      ? '∞'
-                      : '${seconds ~/ 60}:'
-                            '${'${seconds % 60}'.padLeft(2, '0')}',
-                  color,
-                );
-              },
+            child: _time(
+              timeLeft,
+              otherTime == null ? null : name,
+              resting: playersClock == false,
             ),
           ),
         ],
       ),
     );
   }
+
+  Widget _time(
+    ValueListenable<Duration> time,
+    String? name, {
+    required bool resting,
+  }) => AnimatedOpacity(
+    opacity: resting ? 0.35 : 1,
+    duration: const Duration(milliseconds: 200),
+    child: ValueListenableBuilder(
+      valueListenable: time,
+      builder: (context, left, _) {
+        // Aufrunden, damit 0:00 erst bei abgelaufener Zeit erscheint.
+        final seconds = (left.inMilliseconds / 1000).ceil();
+        final color = limited && seconds <= 20 ? Palette.red : _cool;
+        final text = !limited
+            ? '∞'
+            : '${seconds ~/ 60}:${'${seconds % 60}'.padLeft(2, '0')}';
+        return _status(
+          name != null
+              ? null
+              : CustomPaint(
+                  size: const Size.square(17),
+                  painter: _DialPainter(seconds, color),
+                ),
+          name == null ? text : '$name $text',
+          color,
+        );
+      },
+    ),
+  );
 
   Widget _status(
     Widget? icon,

@@ -52,7 +52,7 @@ class _FakeDoor implements Door {
 
 /// Verbindet alle Beteiligten im selben Test.
 class FakeNetwork implements LiveNetwork {
-  final _doors = <String, _FakeDoor>{};
+  final _doors = <(Room, String), _FakeDoor>{};
 
   /// So viele Codes sind zuerst schon vergeben.
   int taken = 0;
@@ -62,18 +62,20 @@ class FakeNetwork implements LiveNetwork {
 
   @override
   Future<Door> open(
+    Room room,
     String code, {
     required LiveError? Function() admits,
     required void Function(Link link) onLink,
   }) async {
     if (!online.value) throw LiveError.unreachable;
-    if (taken-- > 0 || _doors.containsKey(code)) throw CodeTaken();
-    return _doors[code] = _FakeDoor(admits, onLink, () => _doors.remove(code));
+    final key = (room, code);
+    if (taken-- > 0 || _doors.containsKey(key)) throw CodeTaken();
+    return _doors[key] = _FakeDoor(admits, onLink, () => _doors.remove(key));
   }
 
   @override
-  Future<Link> join(String code) async {
-    final door = _doors[code];
+  Future<Link> join(Room room, String code) async {
+    final door = _doors[(room, code)];
     if (door == null) throw LiveError.invalidCode;
     if (door.admits() case final refusal?) throw refusal;
     final own = FakeLink(), far = FakeLink();

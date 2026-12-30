@@ -114,7 +114,7 @@ void main() {
     final host = LiveHost(network)..update(stateOf(''));
     await host.start();
     // Dieser Zuschauer meldet sich nie.
-    await network.join(host.code);
+    await network.join(Room.watch, host.code);
     expect(host.viewers, 1);
     for (var i = 0; i < 6; i++) {
       await tester.pump(const Duration(seconds: 5));

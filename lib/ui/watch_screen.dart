@@ -35,9 +35,10 @@ class _WatchScreenState extends State<WatchScreen> {
   late Position _position;
 
   final _timeLeft = ValueNotifier(Duration.zero);
+  final _otherTime = ValueNotifier(Duration.zero);
 
-  /// Seit dem letzten Stand vergangene Bedenkzeit.
-  var _since = clock.stopwatch();
+  /// Seit dem letzten Stand vergangene Bedenkzeit, erst die des Spielers.
+  var _since = clock.stopwatch(), _otherSince = clock.stopwatch();
   late final Timer _ticker;
 
   /// Vibi staunt kurz über eine geschlagene Figur.
@@ -67,6 +68,7 @@ class _WatchScreenState extends State<WatchScreen> {
     _surprise?.cancel();
     _reveal?.cancel();
     _timeLeft.dispose();
+    _otherTime.dispose();
     super.dispose();
   }
 
@@ -78,6 +80,8 @@ class _WatchScreenState extends State<WatchScreen> {
     state.moves.forEach(_position.make);
     _since = clock.stopwatch();
     if (state.ticking) _since.start();
+    _otherSince = clock.stopwatch();
+    if (!state.ticking && state.ending == null) _otherSince.start();
     _showTime();
     if (state.ending == null || _reveal != null) return;
     _reveal = Timer(const Duration(milliseconds: 1000), () {
@@ -87,8 +91,13 @@ class _WatchScreenState extends State<WatchScreen> {
   }
 
   void _showTime() {
-    final left = (_state.left ?? Duration.zero) - _since.elapsed;
-    _timeLeft.value = left.isNegative ? Duration.zero : left;
+    Duration rest(Duration? left, Stopwatch since) {
+      final rest = (left ?? Duration.zero) - since.elapsed;
+      return rest.isNegative ? Duration.zero : rest;
+    }
+
+    _timeLeft.value = rest(_state.left, _since);
+    _otherTime.value = rest(_state.otherLeft, _otherSince);
   }
 
   void _lost(LiveError reason) {
@@ -164,6 +173,11 @@ class _WatchScreenState extends State<WatchScreen> {
           lead: materialLead(_position, color),
           limited: _state.left != null,
           timeLeft: _timeLeft,
+          otherTime: _state.vibiElo == null ? _otherTime : null,
+          playersClock: _state.vibiElo != null || _state.ending != null
+              ? null
+              : _state.ticking,
+          name: 'SPIELER',
         ),
         overlay: result == null
             ? null

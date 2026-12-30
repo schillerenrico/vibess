@@ -14,11 +14,13 @@ import 'package:vibess/chess/game.dart';
 import 'package:vibess/chess/position.dart';
 import 'package:vibess/chess/review.dart';
 import 'package:vibess/main.dart';
+import 'package:vibess/services/live/duel.dart';
 import 'package:vibess/services/live/live.dart';
 import 'package:vibess/services/profile.dart';
 import 'package:vibess/services/sounds.dart';
 import 'package:vibess/ui/analysis_screen.dart';
 import 'package:vibess/ui/board_view.dart';
+import 'package:vibess/ui/live_dialogs.dart';
 import 'package:vibess/ui/theme.dart';
 import 'package:vibess/ui/vibi.dart';
 import 'package:vibess/ui/widgets.dart' show AppVersion;
@@ -33,12 +35,8 @@ class _ReviewingBrain extends FakeBrain {
   _ReviewingBrain(super.replies);
 
   @override
-  Future<MoveReview> review(
-    String fen,
-    List<int> earlier,
-    int played, {
-    int? recapture,
-  }) async => reviewMove(fen, earlier, played, recapture: recapture);
+  Future<MoveReview> review(String fen, List<int> earlier, int played) async =>
+      reviewMove(fen, earlier, played);
 }
 
 void main() {
@@ -74,7 +72,7 @@ void main() {
   Widget app(Widget home) => MaterialApp(
     debugShowCheckedModeBanner: false,
     theme: buildTheme(),
-    builder: (_, child) => AppVersion(version: '1.9.0', child: child!),
+    builder: (_, child) => AppVersion(version: '1.11.0', child: child!),
     home: home,
   );
 
@@ -137,7 +135,7 @@ void main() {
         profile: await Profile.load(),
         network: FakeNetwork(),
         brain: FakeBrain(['e7e5']),
-        version: '1.9.0',
+        version: '1.11.0',
       ),
     );
     await save(tester, 'stumm_start');
@@ -166,7 +164,7 @@ void main() {
         profile: await Profile.load(),
         network: FakeNetwork(),
         brain: FakeBrain(['e7e5', 'b8c6', 'g8f6']),
-        version: '1.9.0',
+        version: '1.11.0',
       ),
     );
     await tester.tap(find.text('Weiß'));
@@ -478,6 +476,108 @@ void main() {
     await save(tester, 'fernseher_an');
     await tester.pumpWidget(const SizedBox());
 
+    // Gegen einen Menschen, erst als Host.
+    SharedPreferences.setMockInitialValues({'elo': 640, 'ratingVersion': 2});
+    Future<void> fresh() async {
+      await tester.pumpWidget(const SizedBox());
+      await show(
+        tester,
+        VibessApp(
+          profile: await Profile.load(),
+          network: network,
+          brain: FakeBrain([]),
+          version: await loadAppVersion(),
+        ),
+        size: phone,
+      );
+    }
+
+    await fresh();
+    await tester.tap(find.bySemanticsLabel('Gegen Menschen spielen'));
+    await wait();
+    await wait();
+    await shot('mitspieler');
+    await tester.tap(find.text('Code eingeben'));
+    await wait();
+    await save(tester, 'mitspieler_code');
+    await tester.tap(find.text('Mein Code'));
+    await wait();
+    final code = tester
+        .widgetList<Text>(
+          find.descendant(
+            of: find.byType(CodeBoxes),
+            matching: find.byType(Text),
+          ),
+        )
+        .map((digit) => digit.data)
+        .join();
+    final guest = await Duel.join(network, code);
+    DuelGame? duel;
+    guest
+      ..onStart = ((game) => duel = game)
+      ..announce(ready: true);
+    await wait();
+    await wait();
+    await save(tester, 'host');
+    tester.view.physicalSize = const Size(320, 568);
+    await wait();
+    await save(tester, 'host_klein');
+    tester.view.physicalSize = phone;
+    await wait();
+    await tester.tap(find.text('Weiß'));
+    await wait();
+    await tester.tap(find.text('STARTEN'));
+    await wait();
+    final shared = Position.start();
+    for (final (ply, (from, to)) in [
+      ('e2', 'e4'),
+      ('e7', 'e5'),
+      ('g1', 'f3'),
+      ('b8', 'c6'),
+    ].indexed) {
+      if (ply.isEven) {
+        await tap(from);
+        await tap(to);
+      } else {
+        duel!.sendMove(
+          ply,
+          chess.find(shared, '$from$to'),
+          Duration(minutes: 9, seconds: 50 - ply * 4),
+        );
+      }
+      shared.make(chess.find(shared, '$from$to'));
+      await wait(3000);
+      if (ply == 2) await save(tester, 'duell_gegner');
+    }
+    await tap('f1');
+    await wait(100);
+    await shot('duell');
+    guest.leave();
+    await wait();
+    await save(tester, 'getrennt');
+
+    // Und als Gast.
+    await fresh();
+    Duel? host2;
+    final lobby = DuelLobby(network, (duel) => host2 = duel);
+    await lobby.start();
+    final hostCode = lobby.code;
+    await tester.tap(find.bySemanticsLabel('Gegen Menschen spielen'));
+    await wait();
+    await tester.tap(find.text('Code eingeben'));
+    await wait();
+    await tester.enterText(find.byType(TextField), hostCode);
+    await wait();
+    await wait();
+    host2!.announce(ready: true, minutes: [5, 10]);
+    await wait();
+    await shot('gast');
+    tester.view.physicalSize = const Size(320, 568);
+    await wait();
+    await save(tester, 'gast_klein');
+    await tester.pumpWidget(const SizedBox());
+    lobby.dispose();
+
     // Weiß übersieht, dass die Dame auf h4 ungedeckt steht.
     final replay = Position.start();
     final moves = <int>[];
@@ -505,6 +605,39 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     }
     await shot('analyse');
+
+    // Der Springer gabelt auf c7 König und Turm.
+    final fork = Position.start();
+    final forkMoves = <int>[];
+    for (final text
+        in 'd2d4 d7d5 c1f4 b8c6 b1c3 c8f5 c3b5 d8d7 b5c7 e8d8'.split(' ')) {
+      final move = chess.find(fork, text);
+      forkMoves.add(move);
+      fork.make(move);
+    }
+    await tester.pumpWidget(const SizedBox());
+    await show(
+      tester,
+      app(
+        AnalysisScreen(
+          moves: forkMoves,
+          playerColor: white,
+          brain: _ReviewingBrain([]),
+          sounds: Sounds(isOn: () => false),
+          vibiElo: 640,
+          playerScore: 0,
+          ending: Ending.resigned,
+        ),
+      ),
+      size: phone,
+    );
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(seconds: 1));
+      if (find.text('Exzellenter Zug!').evaluate().isNotEmpty) break;
+    }
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Exzellenter Zug!'), findsOneWidget);
+    await save(tester, 'gabel');
 
     // Schach durch die Dame: Der König darf nicht überall hin.
     final p = Position.fromFen(

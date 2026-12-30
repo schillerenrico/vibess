@@ -5,8 +5,8 @@
 <h1 align="center">Vibess</h1>
 
 <p align="center">
-  Schach gegen Vibi, für Windows und Android.<br>
-  Spielt offline, ohne Konto und ohne Werbung. Freunde können per Code live zuschauen.
+  Schach gegen Vibi oder gegen Freunde, für Windows und Android.<br>
+  Ohne Konto und ohne Werbung, gegen Vibi auch offline. Per Code spielt ihr gegeneinander oder schaut live zu.
 </p>
 
 <p align="center">
@@ -62,9 +62,34 @@ Mit **AUFGEBEN** hast du die Wahl: weiterspielen, aufgeben (zählt als Niederlag
 
 ## Aus Fehlern lernen
 
-Nach der Partie spielt **ANALYSE** sie noch einmal ab. Hattest du einen deutlich besseren Zug, hält die Wiedergabe an: Rot markiert ist dein Zug, der Pfeil zeigt den besseren, und Vibi sagt, was er gebracht hätte. Starke Züge werden gelobt.
+Nach der Partie spielt **ANALYSE** sie noch einmal ab. Hattest du einen deutlich besseren Zug, hält die Wiedergabe an: Rot markiert ist dein Zug, der Pfeil zeigt den besseren, und Vibi sagt, was er gebracht hätte. Vibi erkennt dabei taktische Motive wie Gabel, Fesselung, Spieß, Abzug, Opfer und en passant.
+
+| Urteil | Bedeutung |
+| --- | --- |
+| **Exzellenter Zug!** | Du hast eine Taktik gefunden, die etwas einbringt, oder ein Matt. |
+| **Guter Zug!** | Eine gute Idee ohne direkten Gewinn, etwa eine lästige Fesselung. |
+| **Chance verpasst** | Dein Zug schadet nicht, aber es war mehr drin. |
+| **Kleiner Fehler**, **Großer Fehler** | Der Zug verschlechtert deine Stellung. |
+
+Bloßes Schlagen oder Zurückschlagen wird nicht gelobt.
 
 **WEITER** setzt die Wiedergabe fort, mit den Pfeilknöpfen daneben gehst du Zug für Zug vor und zurück. Die Punkte im Balken oben zeigen, wo es etwas zu sehen gibt.
+
+## Gegen Menschen spielen
+
+<p>
+  <img src="docs/mitspieler.png" width="24%" alt="Fenster mit dem eigenen Code, das auf einen Mitspieler wartet">
+  <img src="docs/gast.png" width="24%" alt="Startseite des Gasts, der auf den Host wartet">
+  <img src="docs/duell.png" width="24%" alt="Partie gegen einen Menschen mit den Uhren beider Spieler">
+</p>
+
+1. Tippt beide auf der Startseite auf **GEGEN MENSCHEN SPIELEN**.
+2. Einer gibt seinen fünfstelligen Code weiter und ist damit der Host. Der andere wechselt zu **Code eingeben** und tippt ihn ein.
+3. Der Host stellt die Bedenkzeit ein und wählt seine Farbe, der Gast bekommt die andere. Die Bedenkzeit der gewählten Farbe gilt für beide.
+
+Unter dem Brett stehen beide Uhren, die gerade laufende leuchtet heller. Der letzte Zug ist markiert. Die Uhren halten auch dann nicht an, wenn du die Einstellungen öffnest. Diese Partien ändern weder Elo noch Statistik, die Analyse gibt es trotzdem.
+
+Nach der Partie bleibt ihr verbunden und könnt gleich die nächste starten, bis einer auf **VERBINDUNG TRENNEN** tippt. Reißt die Verbindung mitten in der Partie ab, lässt sie sich nicht fortsetzen.
 
 ## Anderen zuschauen
 
@@ -103,11 +128,11 @@ Unter Windows sieht alles genauso aus, gespielt wird mit der Maus.
 
 ## Deine Daten
 
-Elo, Statistik und Einstellungen liegen nur auf deinem Gerät. Ins Internet geht Vibess nur, wenn du eine Partie überträgst oder einer zuschaust:
+Elo, Statistik und Einstellungen liegen nur auf deinem Gerät. Ins Internet geht Vibess nur, wenn du gegen einen Menschen spielst, eine Partie überträgst oder einer zuschaust:
 
 - Die Partie läuft verschlüsselt direkt zwischen den Geräten, ohne Server dazwischen. Dabei erfahren beide Seiten die IP-Adresse der anderen.
 - Damit sich die Geräte per Code finden, vermittelt der öffentliche Dienst [PeerJS](https://peerjs.com). STUN-Server von Cloudflare und Google teilen jedem Gerät seine Adresse im Internet mit. Diese Dienste sehen deine IP-Adresse, aber nicht die Partie.
-- Wer den Code kennt oder errät, kann zuschauen, solange du neue Zuschauer erlaubst.
+- Wer den Code kennt oder errät, kann zuschauen, solange du neue Zuschauer erlaubst. Beim Spielen gegen Menschen nimmt dein Gerät nur den ersten Mitspieler an, und nur, solange du auf einen wartest.
 
 ## Verwendetes
 

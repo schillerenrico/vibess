@@ -48,13 +48,18 @@ class ChessGame {
     }
   }
 
-  void resign() => _finish(Ending.resigned, 0);
+  /// Der Spieler gibt auf oder, gegen einen Menschen, [byOpponent] der Gegner.
+  void resign({bool byOpponent = false}) =>
+      _finish(Ending.resigned, byOpponent ? 1 : 0);
 
-  /// Die Zeit des Spielers ist um. Mit blankem König kann der Gegner nicht
-  /// mehr gewinnen, dann ist es Remis.
-  void runOutOfTime() => position.hasBareKing(playerColor ^ 1)
-      ? _finish(Ending.timeoutMaterial, 0.5)
-      : _finish(Ending.timeout, 0);
+  /// Die Zeit des Spielers oder [ofOpponent] ist um. Mit blankem König kann
+  /// die andere Seite nicht mehr gewinnen, dann ist es Remis.
+  void runOutOfTime({bool ofOpponent = false}) {
+    final winner = ofOpponent ? playerColor : playerColor ^ 1;
+    position.hasBareKing(winner)
+        ? _finish(Ending.timeoutMaterial, 0.5)
+        : _finish(Ending.timeout, ofOpponent ? 1 : 0);
+  }
 
   void _finish(Ending how, double score) {
     ending = how;

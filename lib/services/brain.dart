@@ -13,12 +13,8 @@ class Brain {
   Future<int> chooseReply(Position position, int elo) =>
       compute(_choose, (position.toFen(), position.pastHashes, elo));
 
-  Future<MoveReview> review(
-    String fen,
-    List<int> earlier,
-    int played, {
-    int? recapture,
-  }) => compute(_review, (fen, earlier, played, recapture));
+  Future<MoveReview> review(String fen, List<int> earlier, int played) =>
+      compute(_review, (fen, earlier, played));
 }
 
 int _choose((String, List<int>, int) job) {
@@ -30,5 +26,5 @@ int _choose((String, List<int>, int) job) {
   );
 }
 
-MoveReview _review((String, List<int>, int, int?) job) =>
-    reviewMove(job.$1, job.$2, job.$3, recapture: job.$4);
+MoveReview _review((String, List<int>, int) job) =>
+    reviewMove(job.$1, job.$2, job.$3);

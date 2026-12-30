@@ -25,10 +25,10 @@ int moveTo(int move) => move >> 7 & 127;
 int movePromotion(int move) => move >> 14 & 7;
 const _enPassant = 1 << 17, _castle = 1 << 18, _double = 1 << 19;
 
-const _knightSteps = [33, 31, 18, 14, -33, -31, -18, -14];
-const _diagonals = [17, 15, -17, -15];
-const _straights = [16, 1, -16, -1];
-const _allSteps = [16, 1, -16, -1, 17, 15, -17, -15];
+const knightSteps = [33, 31, 18, 14, -33, -31, -18, -14];
+const diagonals = [17, 15, -17, -15];
+const straights = [16, 1, -16, -1];
+const allSteps = [16, 1, -16, -1, 17, 15, -17, -15];
 
 const _phaseOf = [0, 0, 1, 1, 2, 4, 0, 0];
 
@@ -237,12 +237,12 @@ class Position {
       final from = square + back + step;
       if (from & 0x88 == 0 && board[from] == pawn + offset) return true;
     }
-    for (final step in _knightSteps) {
+    for (final step in knightSteps) {
       final from = square + step;
       if (from & 0x88 == 0 && board[from] == knight + offset) return true;
     }
     for (var i = 0; i < 8; i++) {
-      final step = _allSteps[i];
+      final step = allSteps[i];
       final slider = (i < 4 ? rook : bishop) + offset;
       var from = square + step;
       if (from & 0x88 == 0 && board[from] == king + offset) return true;
@@ -256,6 +256,30 @@ class Position {
       }
     }
     return false;
+  }
+
+  /// Felder, die die Figur auf [from] angreift oder deckt.
+  List<int> reach(int from) {
+    final piece = board[from], kind = kindOf(piece);
+    final up = colorOf(piece) == white ? 16 : -16;
+    final steps = switch (kind) {
+      pawn => [up - 1, up + 1],
+      knight => knightSteps,
+      bishop => diagonals,
+      rook => straights,
+      _ => allSteps,
+    };
+    final slides = kind == bishop || kind == rook || kind == queen;
+    final squares = <int>[];
+    for (final step in steps) {
+      var to = from + step;
+      while (to & 0x88 == 0) {
+        squares.add(to);
+        if (!slides || board[to] != 0) break;
+        to += step;
+      }
+    }
+    return squares;
   }
 
   bool get inCheck => attacked(kings[side], side ^ 1);
@@ -272,15 +296,15 @@ class Position {
         case pawn:
           _pawnMoves(moves, from, capturesOnly);
         case knight:
-          _stepMoves(moves, from, _knightSteps, false, capturesOnly);
+          _stepMoves(moves, from, knightSteps, false, capturesOnly);
         case bishop:
-          _stepMoves(moves, from, _diagonals, true, capturesOnly);
+          _stepMoves(moves, from, diagonals, true, capturesOnly);
         case rook:
-          _stepMoves(moves, from, _straights, true, capturesOnly);
+          _stepMoves(moves, from, straights, true, capturesOnly);
         case queen:
-          _stepMoves(moves, from, _allSteps, true, capturesOnly);
+          _stepMoves(moves, from, allSteps, true, capturesOnly);
         case king:
-          _stepMoves(moves, from, _allSteps, false, capturesOnly);
+          _stepMoves(moves, from, allSteps, false, capturesOnly);
           if (!capturesOnly) _castlingMoves(moves, from);
       }
     }
@@ -437,6 +461,8 @@ class Position {
     unmake();
     return legal;
   }).toList();
+
+  bool isEnPassant(int move) => move & _enPassant != 0;
 
   bool isCapture(int move) =>
       board[moveTo(move)] != 0 || move & _enPassant != 0;

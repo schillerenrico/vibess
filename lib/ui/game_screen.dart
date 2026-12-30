@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../chess/game.dart';
 import '../chess/position.dart';
 import '../services/brain.dart';
+import '../services/live/duel.dart';
 import '../services/live/live.dart';
 import '../services/live/network.dart';
 import '../services/profile.dart';
@@ -26,6 +27,10 @@ class GameScreen extends StatefulWidget {
   final LiveNetwork network;
   final int playerColor;
 
+  /// Partie gegen einen Menschen; sonst spielt Vibi. Sie zählt nicht für die
+  /// Elo, und die Uhren laufen immer weiter.
+  final DuelGame? duel;
+
   const GameScreen({
     super.key,
     required this.profile,
@@ -33,6 +38,7 @@ class GameScreen extends StatefulWidget {
     required this.sounds,
     required this.network,
     required this.playerColor,
+    this.duel,
   });
 
   @override
@@ -44,13 +50,20 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
 
   /// Gilt für die ganze Partie, auch wenn die Einstellungen sich ändern.
   late final int _opponentElo = widget.profile.opponentElo;
-  late final Duration? _limit = switch (widget.profile.minutes[_color]) {
+  late final Duration? _limit = switch (_duel?.minutes ??
+      widget.profile.minutes[_color]) {
     0 => null,
     final minutes => Duration(minutes: minutes),
   };
 
   final _thinkingTime = clock.stopwatch();
   final _timeLeft = ValueNotifier(Duration.zero);
+
+  /// Zeit des menschlichen Gegners, ab seiner letzten Meldung gerechnet.
+  final _otherThinking = clock.stopwatch();
+  final _otherTime = ValueNotifier(Duration.zero);
+  late Duration _otherLeft = _limit ?? Duration.zero;
+  StreamSubscription<DuelEvent>? _events;
   Timer? _ticker;
 
   int? _selected;
@@ -76,13 +89,15 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   int? _fallen;
 
   int get _color => widget.playerColor;
+  DuelGame? get _duel => widget.duel;
   Position get _position => _game.position;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _timeLeft.value = _limit ?? Duration.zero;
+    _timeLeft.value = _otherTime.value = _limit ?? Duration.zero;
+    _events = _duel?.events.listen(_receive);
     if (_limit != null) {
       _ticker = Timer.periodic(
         const Duration(milliseconds: 100),
@@ -106,17 +121,21 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
       playerColor: _color,
       elo: widget.profile.elo,
       eloChange: _eloChange,
-      vibiElo: _opponentElo,
+      vibiElo: _vibiElo,
       message: _message,
       left: _limit == null ? null : _limit - _thinkingTime.elapsed,
       ticking: _thinkingTime.isRunning,
       ending: _game.ending,
+      otherLeft: _duel == null || _limit == null ? null : _otherRest,
+      score: _game.playerScore,
     ),
   );
 
   @override
   void dispose() {
     _live.dispose();
+    _events?.cancel();
+    _otherTime.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _ticker?.cancel();
     _surprise?.cancel();
@@ -128,6 +147,8 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   /// Liegt die App im Hintergrund, steht die Uhr.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Ein Mensch wartet, da gibt es keine Pause.
+    if (_duel != null) return;
     if (state == AppLifecycleState.resumed) {
       // In offenen Einstellungen steht die Uhr ebenfalls.
       if (_game.playersTurn && !_paused) _thinkingTime.start();
@@ -140,14 +161,67 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   void _checkTime() {
     final left = _limit! - _thinkingTime.elapsed;
     _timeLeft.value = left.isNegative ? Duration.zero : left;
+    _otherTime.value = _otherRest;
     if (left <= Duration.zero && !_game.isOver) {
+      _duel?.sendTimedOut();
       _game.runOutOfTime();
       _finish();
     }
   }
 
+  Duration get _otherRest {
+    final left = _otherLeft - _otherThinking.elapsed;
+    return left.isNegative ? Duration.zero : left;
+  }
+
+  /// Vibis Spielstärke, wenn es mitspielt.
+  int? get _vibiElo => _duel == null ? _opponentElo : null;
+
+  /// Meldung vom Gerät des menschlichen Gegners.
+  void _receive(DuelEvent event) {
+    if (_game.isOver) return;
+    switch (event) {
+      case DuelMove(:final ply, :final move, :final left):
+        if (ply != _game.moves.length ||
+            _game.playersTurn ||
+            !_position.legalMoves().contains(move)) {
+          return _duel!.giveUp();
+        }
+        if (left != null) _otherLeft = left;
+        _otherThinking.reset();
+        setState(() {
+          final text = _position.notation(move);
+          _game.play(move);
+          _message = _position.inCheck
+              ? '$text. Schach! Rette deinen König.'
+              : 'Dein Mitspieler spielt $text. Du bist dran.';
+          _nextTurn();
+        });
+        HapticFeedback.lightImpact();
+      case DuelResigned():
+        _game.resign(byOpponent: true);
+        _finish();
+      case DuelTimedOut():
+        _otherLeft = Duration.zero;
+        _otherTime.value = Duration.zero;
+        _game.runOutOfTime(ofOpponent: true);
+        _finish();
+    }
+  }
+
   void _nextTurn() {
     if (_game.isOver) return _finish();
+    if (_duel != null) {
+      final own = _game.playersTurn;
+      own ? _thinkingTime.start() : _thinkingTime.stop();
+      own ? _otherThinking.stop() : _otherThinking.start();
+      if (!own) {
+        _message = _game.moves.isEmpty
+            ? 'Viel Erfolg! Dein Mitspieler beginnt.'
+            : 'Dein Mitspieler überlegt …';
+      }
+      return;
+    }
     if (_game.playersTurn) {
       _thinkingTime.start();
     } else {
@@ -179,23 +253,37 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
 
   void _finish() {
     _thinkingTime.stop();
+    _otherThinking.stop();
     _ticker?.cancel();
-    _eloChange = widget.profile.recordGame(
-      opponent: _opponentElo,
-      score: _game.playerScore!,
-    );
     final won = _game.playerScore == 1;
+    if (_duel case final duel?) {
+      duel.over = true;
+    } else {
+      _eloChange = widget.profile.recordGame(
+        opponent: _opponentElo,
+        score: _game.playerScore!,
+      );
+    }
+    final winner = _duel == null ? 'Ich gewinne' : 'Dein Mitspieler gewinnt';
     _message = switch (_game.ending!) {
       Ending.checkmate =>
-        won ? 'Schachmatt! Stark gespielt.' : 'Schachmatt! Ich gewinne.',
+        won ? 'Schachmatt! Stark gespielt.' : 'Schachmatt! $winner.',
       Ending.stalemate => 'Patt! Niemand gewinnt.',
       Ending.repetition => 'Dreimal dieselbe Stellung: Remis.',
       Ending.fiftyMoves => '50 Züge ohne Schlagen und Bauernzug: Remis.',
       Ending.material => 'Damit kann niemand mattsetzen: Remis.',
-      Ending.timeout => 'Deine Zeit ist um. Ich gewinne.',
+      Ending.timeout =>
+        won
+            ? 'Die Zeit deines Mitspielers ist um. Du gewinnst!'
+            : 'Deine Zeit ist um. $winner.',
       Ending.timeoutMaterial =>
-        'Deine Zeit ist um, aber mir fehlen die Figuren: Remis.',
-      Ending.resigned => 'Du hast aufgegeben. Nächstes Mal!',
+        _duel == null
+            ? 'Deine Zeit ist um, aber mir fehlen die Figuren: Remis.'
+            : 'Die Zeit ist um, aber zum Matt fehlen die Figuren: Remis.',
+      Ending.resigned =>
+        won
+            ? 'Dein Mitspieler gibt auf. Du gewinnst!'
+            : 'Du hast aufgegeben. Nächstes Mal!',
     };
     if (mounted) setState(_clearSelection);
     if (_game.playerScore != 0.5) {
@@ -203,7 +291,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     }
     _reveal = Timer(const Duration(milliseconds: 1000), () {
       // Wer aufgibt, braucht keinen großen Schriftzug.
-      setState(() => _showResult = _game.ending != Ending.resigned);
+      setState(() => _showResult = won || _game.ending != Ending.resigned);
       widget.sounds.play(_game.playerScore == 1 ? Sound.win : Sound.wrong);
     });
   }
@@ -292,6 +380,11 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
       move = moves.firstWhere((move) => movePromotion(move) == kind);
     }
     HapticFeedback.lightImpact();
+    _duel?.sendMove(
+      _game.moves.length,
+      move,
+      _limit == null ? null : _limit - _thinkingTime.elapsed,
+    );
     setState(() {
       _clearSelection();
       _game.play(move);
@@ -334,15 +427,21 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     final choice = await ask(
       context,
       title: 'Partie beenden?',
-      text:
-          'Aufgeben zählt als Niederlage. Ohne Wertung bleibt deine Elo '
-          'unverändert.',
-      options: const ['WEITERSPIELEN', 'AUFGEBEN', 'PARTIE NICHT WERTEN'],
+      text: _duel != null
+          ? 'Dann gewinnt dein Mitspieler. Deine Elo bleibt unverändert.'
+          : 'Aufgeben zählt als Niederlage. Ohne Wertung bleibt deine Elo '
+                'unverändert.',
+      options: [
+        'WEITERSPIELEN',
+        'AUFGEBEN',
+        if (_duel == null) 'PARTIE NICHT WERTEN',
+      ],
     );
     if (!mounted || choice == null || choice == 0) return false;
     // Inzwischen kann die Partie von selbst zu Ende sein.
     if (_game.isOver) return true;
     if (choice == 1) {
+      _duel?.sendResigned();
       _game.resign();
       _finish();
     } else {
@@ -358,8 +457,13 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     if (mounted && !_discarded) Navigator.of(context).pop();
   }
 
-  /// Hält die Uhr an, solange ein Fenster offen ist.
+  /// Hält die Uhr an, solange ein Fenster offen ist, außer gegen Menschen.
   Future<void> _pauseFor(Future<void> Function() window) async {
+    if (_duel != null) {
+      await window();
+      if (mounted) setState(() {});
+      return;
+    }
     _thinkingTime.stop();
     _paused = true;
     _share();
@@ -384,7 +488,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
         brain: widget.brain,
         sounds: widget.sounds,
         vibiMuted: widget.profile.vibiMuted,
-        vibiElo: _opponentElo,
+        vibiElo: _vibiElo,
         playerScore: _game.playerScore!,
         ending: _game.ending!,
       ),
@@ -417,13 +521,17 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
         child: BoardArea(
           text: widget.profile.vibiMuted ? null : _message,
           mood: mood,
-          vibiElo: _opponentElo,
+          vibiElo: _vibiElo,
           below: StatusBar(
             elo: widget.profile.elo,
             eloChange: _game.isOver ? _eloChange : null,
             lead: materialLead(_position, _color),
             limited: _limit != null,
             timeLeft: _timeLeft,
+            otherTime: _duel == null ? null : _otherTime,
+            playersClock: _duel == null || _game.isOver
+                ? null
+                : _game.playersTurn,
           ),
           overlay: result == null
               ? null
@@ -436,6 +544,10 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
             board: boardOf(_position),
             flipped: _color == black,
             selected: _selected,
+            // Gegen Menschen zeigt das Brett, was zuletzt gespielt wurde.
+            marked: _duel == null || _game.moves.isEmpty
+                ? const {}
+                : {moveFrom(_game.moves.last), moveTo(_game.moves.last)},
             allowed: _allowed,
             forbidden: _forbidden,
             fallen: _fallen,

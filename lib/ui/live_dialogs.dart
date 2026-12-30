@@ -62,7 +62,7 @@ Future<void> openAudience(BuildContext context, LiveHost host) {
 }
 
 Future<void> tellOffline(BuildContext context) =>
-    tell(context, 'Kein Internet', 'Zuschauen geht nur mit Internet.');
+    tell(context, 'Kein Internet', 'Das geht nur mit Internet.');
 
 class _AudienceDialog extends StatelessWidget {
   final LiveHost host;
@@ -108,7 +108,7 @@ class _AudienceDialog extends StatelessWidget {
           ),
           if (host.error case final error?) ...[
             const SizedBox(height: 12),
-            _Problem(error),
+            CodeProblem(error.text),
           ],
           const SizedBox(height: 20),
           ChunkyButton.text(
@@ -130,15 +130,16 @@ class _AudienceDialog extends StatelessWidget {
   );
 }
 
-class _Problem extends StatelessWidget {
-  final LiveError error;
-  const _Problem(this.error);
+/// Rote Meldung unter einem Code.
+class CodeProblem extends StatelessWidget {
+  final String text;
+  const CodeProblem(this.text, {super.key});
 
   @override
   Widget build(BuildContext context) => Semantics(
     liveRegion: true,
     child: Text(
-      error.text,
+      text,
       textAlign: TextAlign.center,
       style: textStyle(15, weight: 800, color: Palette.red),
     ),
@@ -161,15 +162,59 @@ Future<LiveWatch?> openCodeEntry(
   );
 }
 
-class _CodeDialog extends StatefulWidget {
+class _CodeDialog extends StatelessWidget {
   final LiveNetwork network;
   const _CodeDialog(this.network);
 
   @override
-  State<_CodeDialog> createState() => _CodeDialogState();
+  Widget build(BuildContext context) => Panel(
+    title: 'Partie zuschauen',
+    onClose: () => Navigator.of(context).pop(),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Gib den Code der Partie ein:',
+          style: textStyle(15, color: Colors.white70),
+        ),
+        const SizedBox(height: 16),
+        CodeEntry<LiveWatch>(
+          action: 'ZUSCHAUEN',
+          connect: (code) => LiveWatch.join(network, code),
+          onConnected: (watch) => Navigator.of(context).pop(watch),
+          onLate: (watch) => watch.close(),
+        ),
+      ],
+    ),
+  );
 }
 
-class _CodeDialogState extends State<_CodeDialog> {
+/// Eingabe eines Codes, die sich nach der letzten Ziffer selbst verbindet.
+class CodeEntry<T> extends StatefulWidget {
+  /// Beschriftung des Knopfes.
+  final String action;
+
+  /// Wirft [LiveError].
+  final Future<T> Function(String code) connect;
+  final void Function(T connection) onConnected;
+
+  /// Die Verbindung kam erst, als die Eingabe schon geschlossen war.
+  final void Function(T connection) onLate;
+  final String Function(LiveError error)? describe;
+  const CodeEntry({
+    super.key,
+    required this.action,
+    required this.connect,
+    required this.onConnected,
+    required this.onLate,
+    this.describe,
+  });
+
+  @override
+  State<CodeEntry<T>> createState() => _CodeEntryState<T>();
+}
+
+class _CodeEntryState<T> extends State<CodeEntry<T>> {
   final _text = TextEditingController();
   final _focus = FocusNode();
   bool _connecting = false;
@@ -191,10 +236,9 @@ class _CodeDialogState extends State<_CodeDialog> {
     if (_connecting) return;
     setState(() => _connecting = true);
     try {
-      final watch = await LiveWatch.join(widget.network, _text.text);
-      // Das Fenster kann inzwischen zu sein.
-      if (!mounted) return watch.close();
-      Navigator.of(context).pop(watch);
+      final connection = await widget.connect(_text.text);
+      if (!mounted) return widget.onLate(connection);
+      widget.onConnected(connection);
     } on LiveError catch (error) {
       if (!mounted) return;
       setState(() {
@@ -208,76 +252,67 @@ class _CodeDialogState extends State<_CodeDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => Panel(
-    title: 'Partie zuschauen',
-    onClose: () => Navigator.of(context).pop(),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          'Gib den Code der Partie ein:',
-          style: textStyle(15, color: Colors.white70),
-        ),
-        const SizedBox(height: 16),
-        Stack(
-          children: [
-            ListenableBuilder(
-              listenable: Listenable.merge([_text, _focus]),
-              builder: (context, _) => ExcludeSemantics(
-                child: CodeBoxes(
-                  _text.text,
-                  active: _focus.hasFocus && !_connecting,
-                  wrong: _error == LiveError.invalidCode,
-                ),
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Stack(
+        children: [
+          ListenableBuilder(
+            listenable: Listenable.merge([_text, _focus]),
+            builder: (context, _) => ExcludeSemantics(
+              child: CodeBoxes(
+                _text.text,
+                active: _focus.hasFocus && !_connecting,
+                wrong: _error == LiveError.invalidCode,
               ),
             ),
-            // Das eigentliche Feld liegt unsichtbar über den Kästchen.
-            Positioned.fill(
-              child: TextField(
-                controller: _text,
-                focusNode: _focus,
-                autofocus: true,
-                readOnly: _connecting,
-                expands: true,
-                maxLines: null,
-                showCursor: false,
-                keyboardType: TextInputType.number,
-                inputFormatters: [
-                  FilteringTextInputFormatter.digitsOnly,
-                  LengthLimitingTextInputFormatter(codeLength),
-                ],
-                style: textStyle(20, color: Colors.transparent),
-                decoration: const InputDecoration(
-                  border: InputBorder.none,
-                  semanticCounterText: '',
-                  hintText: '',
-                ),
-                // Getippt wird immer am Ende.
-                onTap: () => _text.selection = TextSelection.collapsed(
-                  offset: _text.text.length,
-                ),
-                onChanged: _changed,
-              ),
-            ),
-          ],
-        ),
-        if (_error case final error?) ...[
-          const SizedBox(height: 14),
-          _Problem(error),
-        ],
-        const SizedBox(height: 20),
-        ListenableBuilder(
-          listenable: _text,
-          builder: (context, _) => ChunkyButton.text(
-            _connecting ? 'VERBINDE …' : 'ZUSCHAUEN',
-            primary: true,
-            onPressed: _connecting || _text.text.length < codeLength
-                ? null
-                : _join,
           ),
-        ),
+          // Das eigentliche Feld liegt unsichtbar über den Kästchen.
+          Positioned.fill(
+            child: TextField(
+              controller: _text,
+              focusNode: _focus,
+              autofocus: true,
+              readOnly: _connecting,
+              expands: true,
+              maxLines: null,
+              showCursor: false,
+              keyboardType: TextInputType.number,
+              inputFormatters: [
+                FilteringTextInputFormatter.digitsOnly,
+                LengthLimitingTextInputFormatter(codeLength),
+              ],
+              style: textStyle(20, color: Colors.transparent),
+              decoration: const InputDecoration(
+                border: InputBorder.none,
+                semanticCounterText: '',
+                hintText: '',
+              ),
+              // Getippt wird immer am Ende.
+              onTap: () => _text.selection = TextSelection.collapsed(
+                offset: _text.text.length,
+              ),
+              onChanged: _changed,
+            ),
+          ),
+        ],
+      ),
+      if (_error case final error?) ...[
+        const SizedBox(height: 14),
+        CodeProblem(widget.describe?.call(error) ?? error.text),
       ],
-    ),
+      const SizedBox(height: 20),
+      ListenableBuilder(
+        listenable: _text,
+        builder: (context, _) => ChunkyButton.text(
+          _connecting ? 'VERBINDE …' : widget.action,
+          primary: true,
+          onPressed: _connecting || _text.text.length < codeLength
+              ? null
+              : _join,
+        ),
+      ),
+    ],
   );
 }
 
