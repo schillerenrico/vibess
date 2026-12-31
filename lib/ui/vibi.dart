@@ -210,13 +210,14 @@ class VibiPainter extends CustomPainter {
         ..restore();
       return;
     }
-    // Oberarme hinter dem Körper, Unterarme davor.
-    Offset elbow(double side) =>
-        Offset(side * mix(7.9, 10, 9.3), mix(-2.3, -5.2, -3.1) + 0.8 * awe);
+    // Die Arme sind immer durchgestreckt.
     for (final side in const [-1.0, 1.0]) {
       canvas.drawLine(
         Offset(side * 6.6, -4.6),
-        elbow(side),
+        Offset(
+          side * mix(8.3, 10.2, 9.9),
+          mix(-1.5, -11 - 0.8 * _wave(6), -1.7) + 1.6 * awe,
+        ),
         _stroke(_white, 2.2),
       );
     }
@@ -241,16 +242,6 @@ class VibiPainter extends CustomPainter {
       yuck,
     );
     _shine(canvas);
-    for (final side in const [-1.0, 1.0]) {
-      canvas.drawLine(
-        elbow(side),
-        Offset(
-          side * mix(8.2, 10.8, 9.7),
-          mix(-1.6, -9.2 - 0.8 * _wave(6), -1.4) + 1.6 * awe,
-        ),
-        _stroke(_white, 2.2),
-      );
-    }
     canvas.restore();
     canvas.restore();
   }

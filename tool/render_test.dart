@@ -72,7 +72,7 @@ void main() {
   Widget app(Widget home) => MaterialApp(
     debugShowCheckedModeBanner: false,
     theme: buildTheme(),
-    builder: (_, child) => AppVersion(version: '1.11.0', child: child!),
+    builder: (_, child) => AppVersion(version: '1.11.1', child: child!),
     home: home,
   );
 
@@ -135,7 +135,7 @@ void main() {
         profile: await Profile.load(),
         network: FakeNetwork(),
         brain: FakeBrain(['e7e5']),
-        version: '1.11.0',
+        version: '1.11.1',
       ),
     );
     await save(tester, 'stumm_start');
@@ -164,7 +164,7 @@ void main() {
         profile: await Profile.load(),
         network: FakeNetwork(),
         brain: FakeBrain(['e7e5', 'b8c6', 'g8f6']),
-        version: '1.11.0',
+        version: '1.11.1',
       ),
     );
     await tester.tap(find.text('Weiß'));

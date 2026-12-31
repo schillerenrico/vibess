@@ -1,7 +1,7 @@
 name: vibess
 description: Vibess - Schach gegen Vibi (Android & Windows)
 publish_to: 'none'
-version: 1.11.0
+version: 1.11.1
 
 environment:
   sdk: ^3.14.4
